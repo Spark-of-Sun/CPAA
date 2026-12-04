@@ -1,7 +1,7 @@
 .PHONY: frontend run clean
 
 frontend:
-	cd src/frontend && npm run dev
+	cd frontend && npm run dev
 
 run:
 	. .venv/bin/activate && python run.py
