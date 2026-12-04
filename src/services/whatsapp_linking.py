@@ -135,6 +135,8 @@ class WhatsAppLinkingService:
     async def unlink(self, auth0_user_id: str) -> bool:
         """Unlink WhatsApp from user"""
         phone = await redis_client.get(f"user_whatsapp:{auth0_user_id}")
+        # redis_client.get() json-decodes, so an all-digit phone comes back as int
+        phone = str(phone) if phone is not None else None
         if not phone:
             # Try from DB
             try:
@@ -193,6 +195,8 @@ class WhatsAppLinkingService:
         # Fallback to Redis
         if not phone:
             phone = await redis_client.get(f"user_whatsapp:{auth0_user_id}")
+            # redis_client.get() json-decodes, so an all-digit phone comes back as int
+            phone = str(phone) if phone is not None else None
         
         return {
             "linked": phone is not None,

@@ -892,7 +892,7 @@ export default function HomePage() {
                 <div className="p-4 rounded-2xl bg-muted/30 border border-border/40">
                   <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Annual Hours Saved</p>
                   <p className="text-3xl sm:text-4xl font-black text-foreground font-mono mt-2">
-                    {annualHoursSaved.toLocaleString()} hrs
+                    {annualHoursSaved.toLocaleString("en-US")} hrs
                   </p>
                   <p className="text-[11px] text-indigo-600 dark:text-indigo-400 font-medium mt-1">
                     ~{(annualHoursSaved / 2000).toFixed(1)} person-years
@@ -902,7 +902,7 @@ export default function HomePage() {
                 <div className="p-4 rounded-2xl bg-muted/30 border border-border/40">
                   <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Estimated Value Saved</p>
                   <p className="text-3xl sm:text-4xl font-black text-emerald-600 dark:text-emerald-400 font-mono mt-2">
-                    ${annualDollarsSaved.toLocaleString()}
+                    ${annualDollarsSaved.toLocaleString("en-US")}
                   </p>
                   <p className="text-[11px] text-muted-foreground mt-1">
                     At $100k avg annual salary

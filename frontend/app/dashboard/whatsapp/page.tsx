@@ -340,7 +340,7 @@ export default function WhatsAppPage() {
                   className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md shadow-emerald-600/20"
                 >
                   <a
-                    href={`https://wa.me/${status.phone_number?.replace(/\+/g, '')}`}
+                    href={`https://wa.me/${String(status.phone_number ?? '').replace(/\+/g, '')}`}
                     target="_blank"
                     rel="noreferrer"
                     className="flex items-center gap-2"

@@ -160,7 +160,7 @@ export function AppSidebar({
             </p>
             {linking?.linked ? (
               <a
-                href={`https://wa.me/${linking.phone_number?.replace(/\+/g, '')}`}
+                href={`https://wa.me/${String(linking.phone_number ?? '').replace(/\+/g, '')}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:underline pt-1"
