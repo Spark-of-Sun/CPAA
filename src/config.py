@@ -37,14 +37,20 @@ class Settings(BaseSettings):
     composio_api_key: str = ""
 
     # AI Models & Providers
-    # Mode 1: "bedrock" (AWS Bedrock Nova Pro)
-    # Mode 2: "google" (Google Free Tier API)
+    # Supported providers: "bedrock", "google", "claude", "openai"
     model_provider: str = "bedrock"
     model_id: str = ""
 
-    # Google API (Gemini Free Tier)
+    # Google API (Gemini)
     gemini_api_key: str = ""
     google_api_key: str = ""
+
+    # Anthropic API (Claude)
+    anthropic_api_key: str = ""
+    claude_api_key: str = ""
+
+    # OpenAI API (GPT)
+    openai_api_key: str = ""
 
     # AWS (Bedrock & S3 Sessions)
     aws_region: str = "ap-south-1"
@@ -74,10 +80,14 @@ class Settings(BaseSettings):
     def sanitize_model_provider(cls, v: str) -> str:
         if isinstance(v, str):
             v = v.strip().strip('"').strip("'").lower()
-            if v in ("nova", "bedrock", "aws", "aws_bedrock"):
+            if v in ("nova", "bedrock", "aws", "aws_bedrock", "amazon"):
                 return "bedrock"
-            if v in ("google", "gemini"):
+            if v in ("google", "gemini", "google_genai", "google_ai"):
                 return "google"
+            if v in ("claude", "anthropic", "claude_ai"):
+                return "claude"
+            if v in ("openai", "gpt", "chatgpt"):
+                return "openai"
         return v or "bedrock"
 
     @field_validator("model_id", mode="before")
@@ -91,10 +101,20 @@ class Settings(BaseSettings):
         """Returns the configured model_id or the optimal default for the provider."""
         provider = self.model_provider.lower()
         if self.model_id:
-            # Prevent accidental mismatch (e.g. google model when provider is bedrock)
-            if provider == "bedrock" and "gemini" in self.model_id.lower():
+            m_id = self.model_id.lower()
+            # Prevent accidental mismatch across providers
+            is_bedrock_id = any(k in m_id for k in ["nova", "amazon", "apac.", "titan", "bedrock"])
+            is_google_id = "gemini" in m_id
+            is_claude_id = "claude" in m_id
+            is_openai_id = any(k in m_id for k in ["gpt-", "o1-", "o3-", "chatgpt"])
+
+            if provider == "bedrock" and (is_google_id or is_openai_id):
                 pass
-            elif provider == "google" and ("nova" in self.model_id.lower() or "amazon" in self.model_id.lower() or "apac." in self.model_id.lower()):
+            elif provider == "google" and (is_bedrock_id or is_openai_id or is_claude_id):
+                pass
+            elif provider == "claude" and (is_bedrock_id or is_google_id or is_openai_id):
+                pass
+            elif provider == "openai" and (is_bedrock_id or is_google_id or is_claude_id):
                 pass
             else:
                 return self.model_id
@@ -104,7 +124,11 @@ class Settings(BaseSettings):
             if "ap-" in region or "apac" in region:
                 return "apac.amazon.nova-pro-v1:0"
             return "amazon.nova-pro-v1:0"
-        return "gemini-3.5-flash"
+        elif provider == "claude":
+            return "claude-3-5-sonnet-20241022"
+        elif provider == "openai":
+            return "gpt-4o"
+        return "gemini-2.5-flash"
     
     model_config = {
         "env_file": ".env",
