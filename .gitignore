@@ -16,3 +16,4 @@ temp.py
 .env.production.example
 *.pem
 *.key
+whatsapp_emulator.py

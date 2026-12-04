@@ -1,9 +1,15 @@
-.PHONY: frontend run clean
+.PHONY: frontend run redis redis-stop clean
 
 frontend:
-	cd src/frontend && npm run dev
+	cd frontend && npm run dev
 
-run:
+redis:
+	docker compose up -d redis
+
+redis-stop:
+	docker compose stop redis
+
+run: redis
 	. .venv/bin/activate && python run.py
 
 clean:

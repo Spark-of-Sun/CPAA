@@ -26,6 +26,91 @@ from composio import Composio
 from src.config import settings
 from src.services.redis_client import redis_client
 from strands_tools import current_time, mem0_memory
+from strands_tools.mem0_memory import Mem0ServiceClient
+
+
+def _patch_mem0_tool_for_v2_api():
+    """mem0ai>=1.0 MemoryClient rejects bare user_id/agent_id on get_all/search
+    ("Filters are required"). Route the Strands mem0_memory tool through filters."""
+    from mem0 import MemoryClient
+
+    def _filters(user_id, agent_id):
+        if not user_id and not agent_id:
+            raise ValueError("Either user_id or agent_id must be provided")
+        return {"user_id": user_id} if user_id else {"agent_id": agent_id}
+
+    orig_list = Mem0ServiceClient.list_memories
+    orig_search = Mem0ServiceClient.search_memories
+    orig_store = Mem0ServiceClient.store_memory
+
+    def store_memory(self, content, user_id=None, agent_id=None, metadata=None):
+        # v2 API queues the write and returns {"message", "status": "PENDING"}
+        # with no "memory"/"event" keys, which crashes the tool's formatter.
+        result = orig_store(self, content, user_id=user_id, agent_id=agent_id, metadata=metadata)
+        items = result if isinstance(result, list) else (result or {}).get("results", [])
+        for item in items:
+            if isinstance(item, dict):
+                item.setdefault("memory", content)
+                item.setdefault("event", item.get("status", "ADD"))
+        # v2 returns "relations": [] (a list); the tool expects a dict and crashes on .get()
+        if isinstance(result, dict) and not isinstance(result.get("relations", {}), dict):
+            result.pop("relations")
+        return result
+
+    def list_memories(self, user_id=None, agent_id=None):
+        if isinstance(self.mem0, MemoryClient):
+            return self.mem0.get_all(filters=_filters(user_id, agent_id))
+        return orig_list(self, user_id=user_id, agent_id=agent_id)
+
+    def search_memories(self, query, user_id=None, agent_id=None):
+        if isinstance(self.mem0, MemoryClient):
+            return self.mem0.search(query=query, filters=_filters(user_id, agent_id))
+        return orig_search(self, query=query, user_id=user_id, agent_id=agent_id)
+
+    Mem0ServiceClient.store_memory = store_memory
+    Mem0ServiceClient.list_memories = list_memories
+    Mem0ServiceClient.search_memories = search_memories
+
+
+_patch_mem0_tool_for_v2_api()
+
+
+def _patch_bedrock_redacted_reasoning():
+    """Strands' non-streaming Bedrock path assumes reasoning blocks contain
+    reasoningText, but models like amazon.ergo return encrypted
+    {"reasoningContent": {"redactedContent": b"..."}} -> KeyError 'reasoningText'.
+    Swap those blocks for placeholders, then emit them as redactedContent deltas
+    (the same shape the streaming path produces, so they are sent back intact)."""
+    orig = BedrockModel.convert_non_streaming_to_streaming
+
+    def convert(self, response, **kwargs):
+        blocks = response["output"]["message"]["content"]
+        redacted = {}
+        new_blocks = []
+        for i, b in enumerate(blocks):
+            rc = b.get("reasoningContent") if isinstance(b, dict) else None
+            if rc and "reasoningText" not in rc and "redactedContent" in rc:
+                marker = f"\x00redacted-reasoning-{i}\x00"
+                redacted[marker] = rc["redactedContent"]
+                new_blocks.append({"text": marker})
+            else:
+                new_blocks.append(b)
+        if not redacted:
+            yield from orig(self, response, **kwargs)
+            return
+        msg = {**response["output"]["message"], "content": new_blocks}
+        patched = {**response, "output": {**response["output"], "message": msg}}
+        for event in orig(self, patched, **kwargs):
+            text = event.get("contentBlockDelta", {}).get("delta", {}).get("text")
+            if text in redacted:
+                yield {"contentBlockDelta": {"delta": {"reasoningContent": {"redactedContent": redacted[text]}}}}
+            else:
+                yield event
+
+    BedrockModel.convert_non_streaming_to_streaming = convert
+
+
+_patch_bedrock_redacted_reasoning()
 
 
 # Models & Provider Default Configuration
@@ -49,6 +134,19 @@ def _create_aws_boto_session() -> boto3.Session:
     return boto3.Session(**kwargs)
 
 
+def _with_inference_profile_prefix(model_id: str, region: str) -> str:
+    """Nova/Claude on Bedrock must be called through a cross-region inference
+    profile (e.g. 'apac.amazon.nova-pro-v1:0'); bare IDs fail with
+    'on-demand throughput isn't supported'. Add the prefix for the region."""
+    if model_id.startswith(("arn:", "apac.", "us.", "eu.", "global.")):
+        return model_id
+    r = region.lower()
+    prefix = "apac" if r.startswith("ap-") else "eu" if r.startswith("eu-") else "us"
+    if model_id.startswith(("amazon.nova", "anthropic.claude")):
+        return f"{prefix}.{model_id}"
+    return model_id
+
+
 def _init_bedrock_model(model_id: Optional[str] = None):
     region = os.getenv("AWS_REGION", getattr(settings, "aws_region", "ap-south-1"))
     chosen_model_id = (
@@ -58,11 +156,8 @@ def _init_bedrock_model(model_id: Optional[str] = None):
     )
     # Avoid carrying over non-Bedrock model IDs
     if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["gemini", "gpt-", "o1-", "o3-"]):
-        chosen_model_id = (
-            "apac.amazon.nova-pro-v1:0"
-            if ("ap-" in region.lower() or "apac" in region.lower())
-            else "amazon.nova-pro-v1:0"
-        )
+        chosen_model_id = DEFAULT_BEDROCK_MODEL_ID
+    chosen_model_id = _with_inference_profile_prefix(chosen_model_id, region)
 
     # Use bounded retries and timeouts to prevent hanging on AWS throttles/quotas
     client_config = BotocoreConfig(
@@ -478,13 +573,28 @@ class AgentManager:
         """Process a user message through the MCP agent"""
         system_prompt = BASE_SYSTEM_PROMPT + f"\n\n=====================================================\nMEMORY USER ID\n=====================================================\nThe exact user_id value to pass in every mem0_memory tool call is: {user_id}\nDo not alter, shorten, or reformat this value in any way."
 
+        # Nova often skips the current_time tool and guesses or just narrates
+        # ("Let me check..."). Give it the real IST time on every turn.
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        now_ist = datetime.now(ZoneInfo("Asia/Kolkata"))
+        system_prompt += (
+            "\n\n=====================================================\nCURRENT DATE AND TIME\n"
+            "=====================================================\n"
+            f"Right now it is {now_ist.strftime('%A, %d %B %Y, %I:%M %p')} IST "
+            f"({now_ist.isoformat(timespec='seconds')}). Use this for any question about the "
+            "current time or date and for resolving relative dates like 'tomorrow'. "
+            "Answer time/date questions directly from this; do not say you will check."
+        )
+
         # Force-fetch memory instead of relying on the model to call the tool itself
         try:
             from mem0 import MemoryClient
             mem0_api_key = os.getenv("MEM0_API_KEY")
             if mem0_api_key:
                 mem_client = MemoryClient(api_key=mem0_api_key)
-                memories = mem_client.get_all(user_id=user_id)
+                # mem0ai>=1.0 (v2 API) requires filters instead of a bare user_id
+                memories = mem_client.get_all(filters={"user_id": user_id})
                 mem_list = memories.get("results", []) if isinstance(memories, dict) else memories
                 if mem_list:
                     facts = "\n".join(f"- {m.get('memory', m.get('text', ''))}" for m in mem_list if m.get('memory') or m.get('text'))

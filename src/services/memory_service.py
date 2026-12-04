@@ -67,8 +67,8 @@ class MemoryService:
             results = await asyncio.to_thread(
                 self.client.search,
                 query=query,
-                user_id=user_id,
-                limit=limit
+                filters={"user_id": user_id},
+                top_k=limit
             )
             return results.get("results", []) if isinstance(results, dict) else results
         except Exception as e:
@@ -89,7 +89,8 @@ class MemoryService:
             pass
         
         try:
-            results = await asyncio.to_thread(self.client.get_all, user_id=user_id)
+            # mem0ai>=1.0 (v2 API) requires filters instead of a bare user_id
+            results = await asyncio.to_thread(self.client.get_all, filters={"user_id": user_id})
             mem_list = results.get("results", []) if isinstance(results, dict) else results
             try:
                 await redis_client.set(cache_key, mem_list, ttl=300)

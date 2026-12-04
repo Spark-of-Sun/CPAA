@@ -127,7 +127,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               {linking?.linked && (
                 <Button asChild size="sm" variant="outline" className="h-8 gap-1.5 border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 hover:text-emerald-800 dark:hover:text-emerald-300">
                   <a
-                    href={`https://wa.me/${linking.phone_number?.replace(/\+/g, "")}`}
+                    href={`https://wa.me/${String(linking.phone_number ?? "").replace(/\+/g, "")}`}
                     target="_blank"
                     rel="noreferrer"
                     title="Open WhatsApp Chat"

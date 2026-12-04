@@ -414,7 +414,11 @@ class ComposioService:
         ]
         if not toolkits:
             raise Exception("No toolkits are both ENABLED in Composio and set in .env.")
-        fingerprint = ",".join(sorted(t["toolkit"] for t in toolkits))
+        # Include auth config IDs: replacing an auth config (same toolkit, new ID)
+        # must rebuild the server, or Composio rejects it with
+        # "Auth config(s) ... bound to this MCP server could not be resolved".
+        fingerprint = ",".join(sorted(f'{t["toolkit"]}:{t["auth_config_id"]}' for t in toolkits))
+        wanted_ids = sorted(t["auth_config_id"] for t in toolkits)
         cached = await redis_client.get("mcp_server_fingerprint")
 
         if cached and cached.get("fingerprint") == fingerprint:
@@ -424,8 +428,7 @@ class ComposioService:
         existing = self.client.mcp.list(name="personal-assistant-mcp")
         server_id = None
         for item in existing["items"]:
-            existing_fingerprint = ",".join(sorted(item.toolkits))
-            if existing_fingerprint == fingerprint:
+            if sorted(getattr(item, "auth_config_ids", None) or []) == wanted_ids:
                 server_id = item.id
                 print(f"🔧 Reusing existing MCP server: {server_id}")
                 break
@@ -442,6 +445,15 @@ class ComposioService:
             server = self.client.mcp.create("personal-assistant-mcp", toolkits=toolkits)
             server_id = server.id
             print(f"🔧 Created new MCP server: {server_id}")
+
+            # Cached per-user MCP URLs point at the deleted server; drop them
+            try:
+                await redis_client._ensure_connected()
+                if redis_client.client:
+                    async for key in redis_client.client.scan_iter("user_mcp_url:*"):
+                        await redis_client.client.delete(key)
+            except Exception as e:
+                print(f"⚠ Could not clear cached user MCP URLs: {e}")
 
         await redis_client.set(
             "mcp_server_fingerprint",

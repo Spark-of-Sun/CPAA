@@ -109,7 +109,7 @@ export default function DashboardPage() {
           {linking?.linked ? (
             <Button asChild size="sm" className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm">
               <a
-                href={`https://wa.me/${linking.phone_number?.replace(/\+/g, '')}`}
+                href={`https://wa.me/${String(linking.phone_number ?? '').replace(/\+/g, '')}`}
                 target="_blank"
                 rel="noreferrer"
               >

@@ -10,3 +10,4 @@ __pycache__
 .env
 *.log
 .next
+whatsapp_emulator.py
