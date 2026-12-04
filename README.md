@@ -36,19 +36,29 @@ The agent is **configurable**, allowing users to set custom rules and workflows 
 
 ---
 
-## LLM Operating Modes
+## LLM Operating Modes (4 Providers)
 
-CPAA supports two selectable intelligence backends via `MODEL_PROVIDER`:
+CPAA supports four selectable intelligence backends via `MODEL_PROVIDER`:
 
-1. **Mode 1: AWS Bedrock Amazon Nova Pro** (`MODEL_PROVIDER=bedrock`)
-   - Uses `BedrockModel` from Strands Agents SDK.
-   - Recommended model: `apac.amazon.nova-pro-v1:0` (for `ap-south-1` Mumbai / APAC) or `amazon.nova-pro-v1:0` (US/Global).
+1. **Option 1: AWS Bedrock** (`MODEL_PROVIDER=bedrock`)
+   - Uses `BedrockModel` from Strands Agents SDK with bounded retries and timeouts.
+   - Recommended models: `apac.amazon.nova-pro-v1:0` (for `ap-south-1` Mumbai / APAC) or `amazon.nova-pro-v1:0` (US/Global), or Claude models on Bedrock.
    - Authenticates via standard AWS IAM credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) or EC2 IAM Instance Profiles.
 
-2. **Mode 2: Google Free Tier API** (`MODEL_PROVIDER=google`)
+2. **Option 2: Google Gemini** (`MODEL_PROVIDER=google`)
    - Uses `GeminiModel` from Strands Agents SDK.
-   - Free tier model: `gemini-2.5-flash` (or `gemini-1.5-flash`).
+   - Default model: `gemini-2.5-flash` (or `gemini-1.5-flash`).
    - Authenticates via Google AI Studio API key (`GEMINI_API_KEY`).
+
+3. **Option 3: Anthropic Claude** (`MODEL_PROVIDER=claude`)
+   - Uses `AnthropicModel` from Strands Agents SDK.
+   - Default model: `claude-3-5-sonnet-20241022` (or `claude-3-5-haiku-20241022`).
+   - Authenticates via Anthropic API key (`ANTHROPIC_API_KEY`).
+
+4. **Option 4: OpenAI** (`MODEL_PROVIDER=openai`)
+   - Uses `OpenAIModel` from Strands Agents SDK.
+   - Default model: `gpt-4o` (or `gpt-4o-mini`).
+   - Authenticates via OpenAI API key (`OPENAI_API_KEY`).
 
 ---
 

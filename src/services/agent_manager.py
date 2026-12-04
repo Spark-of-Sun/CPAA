@@ -1,17 +1,22 @@
 """
 Agent Manager - Strands Agents SDK with Composio MCP
-Supports:
-  - Mode 1: AWS Bedrock Amazon Nova Pro (apac.amazon.nova-pro-v1:0 / amazon.nova-pro-v1:0)
-  - Mode 2: Google Free Tier API (gemini-2.5-flash / gemini-1.5-flash)
+Supports 4 LLM Providers:
+  1. AWS Bedrock (apac.amazon.nova-pro-v1:0 / amazon.nova-pro-v1:0 / Claude on Bedrock)
+  2. Google Gemini (gemini-2.5-flash / gemini-1.5-flash)
+  3. Anthropic Claude (claude-3-5-sonnet-20241022 / claude-3-5-haiku-20241022)
+  4. OpenAI (gpt-4o / gpt-4o-mini)
 """
 import os
 import shutil
 import time
 from typing import Optional, Dict, Any, Tuple
 import boto3
-from strands import Agent
+from botocore.config import Config as BotocoreConfig
+from strands import Agent, ModelRetryStrategy
 from strands.models.gemini import GeminiModel
 from strands.models.bedrock import BedrockModel
+from strands.models.openai import OpenAIModel
+from strands.models.anthropic import AnthropicModel
 from strands.session.file_session_manager import FileSessionManager
 from strands.session.s3_session_manager import S3SessionManager
 from strands.agent.conversation_manager import SlidingWindowConversationManager
@@ -23,9 +28,11 @@ from src.services.redis_client import redis_client
 from strands_tools import current_time, mem0_memory
 
 
-# Models & Provider Configuration
+# Models & Provider Default Configuration
 DEFAULT_BEDROCK_MODEL_ID = "apac.amazon.nova-pro-v1:0"
-DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash"
+DEFAULT_GEMINI_MODEL_ID = "gemini-2.5-flash"
+DEFAULT_CLAUDE_MODEL_ID = "claude-3-5-sonnet-20241022"
+DEFAULT_OPENAI_MODEL_ID = "gpt-4o"
 
 
 def _create_aws_boto_session() -> boto3.Session:
@@ -42,11 +49,145 @@ def _create_aws_boto_session() -> boto3.Session:
     return boto3.Session(**kwargs)
 
 
+def _init_bedrock_model(model_id: Optional[str] = None):
+    region = os.getenv("AWS_REGION", getattr(settings, "aws_region", "ap-south-1"))
+    chosen_model_id = (
+        model_id
+        or os.getenv("MODEL_ID")
+        or settings.get_effective_model_id()
+    )
+    # Avoid carrying over non-Bedrock model IDs
+    if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["gemini", "gpt-", "o1-", "o3-"]):
+        chosen_model_id = (
+            "apac.amazon.nova-pro-v1:0"
+            if ("ap-" in region.lower() or "apac" in region.lower())
+            else "amazon.nova-pro-v1:0"
+        )
+
+    # Use bounded retries and timeouts to prevent hanging on AWS throttles/quotas
+    client_config = BotocoreConfig(
+        retries={"max_attempts": 1, "mode": "standard"},
+        read_timeout=25,
+        connect_timeout=5,
+    )
+    session = _create_aws_boto_session()
+    # Bedrock defaults to non-streaming to match test_bedrock.py and avoid stream loop hangs
+    bedrock_streaming = os.getenv("BEDROCK_STREAMING", "false").lower() in ("true", "1", "yes")
+    try:
+        model = BedrockModel(
+            boto_session=session,
+            boto_client_config=client_config,
+            model_id=chosen_model_id,
+            streaming=bedrock_streaming,
+        )
+        print(f"✅ LLM Active: AWS Bedrock [{chosen_model_id}] (Region: {region}, Streaming: {bedrock_streaming})")
+        return model
+    except Exception as e:
+        print(f"⚠️ Bedrock initialization with [{chosen_model_id}] failed ({e}), falling back to default Nova Pro...")
+        return BedrockModel(
+            boto_session=session,
+            boto_client_config=client_config,
+            model_id=DEFAULT_BEDROCK_MODEL_ID,
+            streaming=bedrock_streaming,
+        )
+
+
+def _init_google_model(model_id: Optional[str] = None):
+    api_key = (
+        os.getenv("GEMINI_API_KEY")
+        or os.getenv("GOOGLE_API_KEY")
+        or getattr(settings, "gemini_api_key", None)
+        or getattr(settings, "google_api_key", None)
+        or None
+    )
+    chosen_model_id = (
+        model_id
+        or os.getenv("MODEL_ID")
+        or settings.get_effective_model_id()
+    )
+    # Avoid carrying over Bedrock/OpenAI/Claude model IDs into Gemini
+    if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["nova", "amazon", "apac.", "bedrock", "gpt-", "o1-", "claude"]):
+        chosen_model_id = DEFAULT_GEMINI_MODEL_ID
+    if "gemini-3.5" in chosen_model_id.lower():
+        chosen_model_id = DEFAULT_GEMINI_MODEL_ID
+
+    client_args = {"api_key": api_key} if api_key else None
+    try:
+        model = GeminiModel(model_id=chosen_model_id, client_args=client_args)
+        print(f"✅ LLM Active: Google Gemini [{chosen_model_id}]")
+        return model
+    except Exception as e:
+        print(f"⚠️ Google Model load failed ({e}), falling back to {DEFAULT_GEMINI_MODEL_ID}")
+        return GeminiModel(model_id=DEFAULT_GEMINI_MODEL_ID, client_args=client_args)
+
+
+def _init_claude_model(model_id: Optional[str] = None):
+    api_key = (
+        os.getenv("ANTHROPIC_API_KEY")
+        or os.getenv("CLAUDE_API_KEY")
+        or getattr(settings, "anthropic_api_key", None)
+        or getattr(settings, "claude_api_key", None)
+        or None
+    )
+    chosen_model_id = (
+        model_id
+        or os.getenv("MODEL_ID")
+        or settings.get_effective_model_id()
+    )
+    # Avoid carrying over non-Claude model IDs
+    if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["nova", "amazon", "apac.", "gemini", "gpt-", "o1-"]):
+        chosen_model_id = DEFAULT_CLAUDE_MODEL_ID
+
+    client_args = {"api_key": api_key} if api_key else None
+    try:
+        model = AnthropicModel(
+            model_id=chosen_model_id,
+            max_tokens=4096,
+            client_args=client_args,
+        )
+        print(f"✅ LLM Active: Anthropic Claude [{chosen_model_id}]")
+        return model
+    except Exception as e:
+        print(f"⚠️ Anthropic Model load failed ({e}), falling back to {DEFAULT_CLAUDE_MODEL_ID}")
+        return AnthropicModel(
+            model_id=DEFAULT_CLAUDE_MODEL_ID,
+            max_tokens=4096,
+            client_args=client_args,
+        )
+
+
+def _init_openai_model(model_id: Optional[str] = None):
+    api_key = (
+        os.getenv("OPENAI_API_KEY")
+        or getattr(settings, "openai_api_key", None)
+        or None
+    )
+    chosen_model_id = (
+        model_id
+        or os.getenv("MODEL_ID")
+        or settings.get_effective_model_id()
+    )
+    # Avoid carrying over non-OpenAI model IDs
+    if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["nova", "amazon", "apac.", "gemini", "claude"]):
+        chosen_model_id = DEFAULT_OPENAI_MODEL_ID
+
+    client_args = {"api_key": api_key} if api_key else None
+    try:
+        model = OpenAIModel(model_id=chosen_model_id, client_args=client_args)
+        print(f"✅ LLM Active: OpenAI [{chosen_model_id}]")
+        return model
+    except Exception as e:
+        print(f"⚠️ OpenAI Model load failed ({e}), falling back to {DEFAULT_OPENAI_MODEL_ID}")
+        return OpenAIModel(model_id=DEFAULT_OPENAI_MODEL_ID, client_args=client_args)
+
+
 def get_model(provider: Optional[str] = None, model_id: Optional[str] = None):
     """
     Initialize and return the LLM model based on provider mode.
-      Mode 1: AWS Bedrock Nova Pro ('bedrock')
-      Mode 2: Google Free Tier API ('google')
+      - 'bedrock': AWS Bedrock (Nova / Claude on Bedrock)
+      - 'google': Google Gemini Free/Paid API
+      - 'claude': Anthropic Claude API
+      - 'openai': OpenAI GPT Models API
     """
     selected_provider = (
         provider
@@ -55,67 +196,17 @@ def get_model(provider: Optional[str] = None, model_id: Optional[str] = None):
     ).lower().strip()
 
     # Normalize provider synonyms
-    if selected_provider in ("nova", "aws", "aws_bedrock", "bedrock"):
-        selected_provider = "bedrock"
-    elif selected_provider in ("gemini", "google"):
-        selected_provider = "google"
-
-    if selected_provider == "bedrock":
-        region = os.getenv("AWS_REGION", getattr(settings, "aws_region", "ap-south-1"))
-        chosen_model_id = (
-            model_id
-            or os.getenv("MODEL_ID")
-            or settings.get_effective_model_id()
-        )
-        # Avoid carrying over a Google model ID into Bedrock
-        if not chosen_model_id or "gemini" in chosen_model_id.lower():
-            chosen_model_id = (
-                "apac.amazon.nova-pro-v1:0"
-                if ("ap-" in region.lower() or "apac" in region.lower())
-                else "amazon.nova-pro-v1:0"
-            )
-
-        try:
-            session = _create_aws_boto_session()
-            model = BedrockModel(boto_session=session, model_id=chosen_model_id)
-            print(f"✅ LLM Mode 1 Active: AWS Bedrock Nova Pro [{chosen_model_id}] (Region: {region})")
-            return model
-        except Exception as e:
-            print(f"⚠️ Bedrock initialization failed ({e}), falling back to default Nova Pro...")
-            session = _create_aws_boto_session()
-            return BedrockModel(boto_session=session, model_id=DEFAULT_BEDROCK_MODEL_ID)
-
-    elif selected_provider == "google":
-        api_key = (
-            os.getenv("GEMINI_API_KEY")
-            or os.getenv("GOOGLE_API_KEY")
-            or getattr(settings, "gemini_api_key", None)
-            or getattr(settings, "google_api_key", None)
-            or None
-        )
-        chosen_model_id = (
-            model_id
-            or os.getenv("MODEL_ID")
-            or settings.get_effective_model_id()
-        )
-        # Avoid carrying over a Nova/Bedrock model ID into Gemini
-        if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["nova", "amazon", "apac.", "bedrock"]):
-            chosen_model_id = DEFAULT_GEMINI_MODEL_ID
-        # Map decommissioned 2.5 flash to current active 3.5 flash
-        if "gemini-2.5" in chosen_model_id.lower():
-            chosen_model_id = DEFAULT_GEMINI_MODEL_ID
-
-        client_args = {"api_key": api_key} if api_key else None
-        try:
-            model = GeminiModel(model_id=chosen_model_id, client_args=client_args)
-            print(f"✅ LLM Mode 2 Active: Google Free Tier API [{chosen_model_id}]")
-            return model
-        except Exception as e:
-            print(f"⚠️ Google Model load failed ({e}), falling back to {DEFAULT_GEMINI_MODEL_ID}")
-            return GeminiModel(model_id=DEFAULT_GEMINI_MODEL_ID, client_args=client_args)
+    if selected_provider in ("nova", "aws", "aws_bedrock", "amazon", "bedrock"):
+        return _init_bedrock_model(model_id=model_id)
+    elif selected_provider in ("gemini", "google", "google_genai", "google_ai"):
+        return _init_google_model(model_id=model_id)
+    elif selected_provider in ("claude", "anthropic", "claude_ai"):
+        return _init_claude_model(model_id=model_id)
+    elif selected_provider in ("openai", "gpt", "chatgpt"):
+        return _init_openai_model(model_id=model_id)
     else:
         raise ValueError(
-            f"Unsupported MODEL_PROVIDER '{selected_provider}'. Must be 'bedrock' (AWS Bedrock Nova Pro) or 'google' (Google Free Tier API)."
+            f"Unsupported MODEL_PROVIDER '{selected_provider}'. Must be 'bedrock', 'google', 'claude', or 'openai'."
         )
 
 
@@ -217,6 +308,7 @@ class AgentManager:
         self.session_dir = os.getenv("AGENT_SESSION_DIR", "/tmp/agent_sessions")
         self.composio_api_key = os.getenv("COMPOSIO_API_KEY", "")
         self._composio_client: Optional[Composio] = None
+        self._mcp_config_id: Optional[str] = None
         self._mcp_clients: Dict[str, MCPClient] = {}
         self._tools_cache: Dict[str, Dict[str, Any]] = {}
         self.model = MODEL
@@ -358,7 +450,10 @@ class AgentManager:
                 tools=tools + [current_time, mem0_memory],
                 session_manager=session_manager,
                 conversation_manager=conversation_manager,
-                callback_handler=_tool_trace_callback
+                callback_handler=_tool_trace_callback,
+                # Strands' default retries throttles 6 times with 4s→64s backoff
+                # (~2 min of silent waiting). Fail fast so the user gets a reply.
+                retry_strategy=ModelRetryStrategy(max_attempts=2, initial_delay=2, max_delay=4),
             )
             
 
@@ -427,8 +522,19 @@ class AgentManager:
             print(f"❌ Agent error: {error_msg}")
             import traceback; traceback.print_exc()
 
-            # Retry once with cleared session on corruption
-            if any(k in error_msg for k in ["ValidationException", "toolUse.name", "INVALID_ARGUMENT", "ClientError", "400"]):
+            # Specific check: Quota or Throttling limits must NOT loop retries
+            is_throttled = any(k in error_msg.lower() for k in [
+                "throttling", "too many tokens per day", "ratelimit", "rate_limit",
+                "quota", "insufficient_quota", "accessdenied", "resourcenotfound"
+            ])
+            if is_throttled:
+                print("⚠️ Model quota/throttle reached. Aborting retry loop.")
+                if "too many tokens per day" in error_msg.lower() or "throttling" in error_msg.lower():
+                    return "The AI model is currently throttled (quota limit reached). Please switch MODEL_PROVIDER in .env or try again later."
+                return "AI provider limit reached. Please check API credentials or try another MODEL_PROVIDER."
+
+            # Retry once with cleared session on corruption (schema mismatch only)
+            if any(k in error_msg for k in ["ValidationException", "toolUse.name", "INVALID_ARGUMENT", "400"]):
                 print("🔄 Clearing corrupted session and retrying...")
                 self._clear_user_session(user_id)
                 session_manager = self._get_session_manager(user_id)

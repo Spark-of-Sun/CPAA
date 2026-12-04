@@ -107,7 +107,7 @@ async def refresh_auth_configs():
 async def reset_mcp_config():
     """Reset MCP config - creates a new one"""
     await agent_manager.reset_mcp_config()
-    return {"status": "reset", "mcp_config_id": agent_manager._mcp_config_id}
+    return {"status": "reset", "mcp_config_id": getattr(agent_manager, "_mcp_config_id", None)}
 
 
 @router.post("/clear-sessions")
