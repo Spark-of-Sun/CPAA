@@ -177,13 +177,13 @@ export default function HelpPage() {
       id: "gmail-radar",
       icon: Mail,
       title: "Configuring Real-Time Gmail Radar",
-      desc: "Enabling Google Cloud Pub/Sub push webhooks to receive high-urgency notifications under 60 seconds.",
+      desc: "Turning on email alerts and choosing what counts as urgent.",
       category: "Automations",
       readTime: "3 min read",
       steps: [
         {
           title: "Step 1: Understand Gmail Radar",
-          description: "Instead of polling your inbox, Gmail Radar connects directly to Google Cloud Pub/Sub push notifications. When an email arrives, CPAA evaluates its urgency and alerts you on WhatsApp within 57 seconds."
+          description: "New emails are collected and ranked together every 15 minutes. Urgent ones are sent to you on WhatsApp; the rest wait for your next chat or the daily summary. Senders and phrases you mark as VIP alert you without the wait."
         },
         {
           title: "Step 2: Ensure Gmail Integration is Connected",
@@ -193,7 +193,7 @@ export default function HelpPage() {
         },
         {
           title: "Step 3: Enable the Real-Time Radar Toggle",
-          description: "In the Integrations Hub, find 'Real-Time Gmail Radar' and toggle it ON. The backend registers a push subscription with Google Cloud Pub/Sub."
+          description: "In the Integrations Hub, find 'Real-Time Gmail Radar' and toggle it ON. You'll be asked a few questions about what matters to you first."
         },
         {
           title: "Step 4: Receiving Urgency Alerts on WhatsApp",
@@ -233,7 +233,7 @@ export default function HelpPage() {
         },
         {
           title: "Step 4: Encryption & Architecture Standards",
-          description: "• Tokens are encrypted at rest with AES-256 via AWS Key Management Service (KMS).\n• All traffic uses HTTPS and TLS 1.3 encryption.\n• Raw message contents are strictly session-scoped with zero cross-tenant leakage."
+          description: "• Access tokens for connected apps are held by Composio, not by CPAA.\n• Chat history, notes and notifications are stored encrypted.\n• Every request is limited to the signed-in user's own data."
         },
         {
           title: "Step 5: Permanent Account Deletion",

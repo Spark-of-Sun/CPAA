@@ -1,5 +1,5 @@
 """Composio integration service - Tool connections via Connect Link"""
-from http import server
+import asyncio
 import os
 import httpx
 from datetime import datetime, timezone
@@ -162,7 +162,8 @@ class ComposioService:
         
         try:
             # Use Connect Link for hosted authentication
-            connection_request = self.client.connected_accounts.link(
+            connection_request = await asyncio.to_thread(
+                self.client.connected_accounts.link,
                 user_id=user_id,
                 auth_config_id=auth_config_id,
                 callback_url=callback_url
@@ -249,7 +250,8 @@ class ComposioService:
         # Then sync with Composio to update statuses
         if self.client:
             try:
-                composio_connections = self.client.connected_accounts.list(
+                composio_connections = await asyncio.to_thread(
+                    self.client.connected_accounts.list,
                     user_ids=[user_id],
                     statuses=["ACTIVE"]
                 )
@@ -348,7 +350,7 @@ class ComposioService:
         # 2. Revoke it on Composio's side too, if we have a client + connection id
         if self.client and connection and connection.id:
             try:
-                self.client.connected_accounts.delete(connection.id)
+                await asyncio.to_thread(self.client.connected_accounts.delete, connection.id)
                 print(f"🔌 Revoked Composio connection {connection.id} for {toolkit}")
             except Exception as e:
                 # Don't hard-fail the whole disconnect if Composio's side errors —
@@ -371,6 +373,47 @@ class ComposioService:
             print(f"Error disconnecting: {e}")
             return False
     
+    # ── single connections (always checked against the owner) ────────────────
+
+    async def list_connections(self, user_id: str) -> List[Dict]:
+        return await self.get_user_connections(user_id)
+
+    async def _owned(self, user_id: str, connection_id: str) -> Optional[Dict]:
+        rows = await self._get_connections_from_db(user_id)
+        return next((c for c in rows if c["id"] == connection_id), None)
+
+    async def get_connection(self, user_id: str, connection_id: str) -> Optional[Dict]:
+        return await self._owned(user_id, connection_id)
+
+    async def delete_connection(self, user_id: str, connection_id: str) -> bool:
+        conn = await self._owned(user_id, connection_id)
+        return await self.disconnect(user_id, conn["toolkit"]) if conn else False
+
+    async def refresh_connection(self, user_id: str, connection_id: str) -> Optional[Dict]:
+        """Ask Composio to renew the credentials. redirect_url is set when the user must sign in again."""
+        conn = await self._owned(user_id, connection_id)
+        if not conn or not self.client:
+            return None
+        try:
+            res = await asyncio.to_thread(self.client.connected_accounts.refresh, connection_id)
+        except Exception as e:
+            print(f"Error refreshing connection: {e}")
+            return None
+        return {**conn, "status": str(getattr(res, "status", conn["status"])).lower(),
+                "redirect_url": getattr(res, "redirect_url", None)}
+
+    async def get_connection_status(self, user_id: str, toolkit: str) -> str:
+        """active, pending, ... or not_connected"""
+        rows = [c for c in await self.get_user_connections(user_id) if c["toolkit"] == toolkit.lower()]
+        if any(c["status"] == "active" for c in rows):
+            return "active"
+        return rows[0]["status"] if rows else "not_connected"
+
+    async def connected_apps(self, user_id: str) -> set:
+        """Toolkit slugs this user has connected. Empty when unknown: then nothing is filtered."""
+        return {c["toolkit"] for c in await self._get_connections_from_db(user_id)
+                if c["status"] in ("active", "pending") and c["toolkit"] != "unknown"}
+
     async def update_connection_last_used(self, user_id: str, toolkit: str):
         """Update last_used_at timestamp for a connection"""
         try:

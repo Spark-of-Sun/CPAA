@@ -128,12 +128,12 @@ export default function HomePage() {
     },
     {
       title: "Automated Task Extraction",
-      badge: "97% Accuracy Engine",
+      badge: "Task Extraction",
       userMsg: "Summarize David's email and add any action items to my commitments.",
-      agentMsg: "David needs the finalized financial spreadsheet by 3:00 PM today before the executive committee meets.\n\n✅ Action Item Extracted (97% Confidence):\n• Task: Send finalized Q3 spreadsheet to David\n• Deadline: Today, 3:00 PM\n• Owner: Alex\n• Urgency: High\n\nI've also attached the direct link to the Google Sheet from his message.",
+      agentMsg: "David needs the finalized financial spreadsheet by 3:00 PM today before the executive committee meets.\n\n✅ Action Item Extracted:\n• Task: Send finalized Q3 spreadsheet to David\n• Deadline: Today, 3:00 PM\n• Owner: Alex\n• Urgency: High\n\nI've also attached the direct link to the Google Sheet from his message.",
       agentAction: "Extracted action items using LangChain reasoning & synced task metadata.",
-      latency: "2.1s",
-      accuracy: "97% task extraction",
+      latency: "Live",
+      accuracy: "Task extraction",
       time: "8:32 AM"
     },
     {
@@ -199,16 +199,16 @@ export default function HomePage() {
         {/* Real Pilot Proof Badges in Hero */}
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-400">
-            <CheckCircle2 className="size-3.5" /> 97% Task Extraction Accuracy
+            <CheckCircle2 className="size-3.5" /> Automatic Task Extraction
           </span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-indigo-500/10 border border-indigo-500/30 text-indigo-400">
-            <Zap className="size-3.5" /> 2.1s Average Response
+            <Zap className="size-3.5" /> Approval Before Sending
           </span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-purple-500/10 border border-purple-500/30 text-purple-400">
             <Clock className="size-3.5" /> 45 Mins Saved / Person / Day
           </span>
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-sky-500/10 border border-sky-500/30 text-sky-400">
-            <ShieldCheck className="size-3.5" /> 99.87% Tested Uptime
+            <ShieldCheck className="size-3.5" /> Live Status Page
           </span>
         </div>
 
@@ -468,7 +468,7 @@ export default function HomePage() {
                       <h4 className="text-sm font-semibold text-white dark:text-zinc-100">CPAA Agent</h4>
                       <span className="text-[10px] bg-white/20 text-emerald-100 dark:bg-emerald-500/20 dark:text-emerald-400 px-1.5 py-0.2 rounded font-medium">Meta Cloud API</span>
                     </div>
-                    <p className="text-xs text-emerald-100/90 dark:text-zinc-400">Online • 99.87% Verified Uptime</p>
+                    <p className="text-xs text-emerald-100/90 dark:text-zinc-400">Online</p>
                   </div>
                 </div>
 
@@ -481,7 +481,7 @@ export default function HomePage() {
               <div className="flex-1 p-5 overflow-y-auto space-y-4 bg-[#efeae2] dark:bg-zinc-950/80 bg-grid-pattern transition-colors">
                 <div className="flex justify-center">
                   <span className="text-[11px] bg-white/95 text-slate-600 border border-slate-300/60 dark:bg-zinc-900 dark:text-zinc-400 dark:border-zinc-800 px-3 py-1 rounded-full shadow-xs">
-                    Encrypted Session • TLS 1.3
+                    Encrypted Session
                   </span>
                 </div>
 
@@ -525,7 +525,7 @@ export default function HomePage() {
               <div className="bg-[#f0f2f5] dark:bg-zinc-900 border-t border-slate-300/70 dark:border-zinc-800 p-3 flex items-center gap-2 transition-colors">
                 <div className="flex-1 bg-white dark:bg-zinc-950 border border-slate-300/80 dark:border-zinc-800 rounded-xl px-3 py-2 text-xs text-slate-500 dark:text-zinc-400 flex items-center justify-between shadow-xs">
                   <span>Message CPAA on WhatsApp...</span>
-                  <span className="text-[10px] bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded text-slate-700 dark:text-zinc-300 font-medium">2.1s avg response</span>
+                  <span className="text-[10px] bg-slate-100 dark:bg-zinc-800 px-1.5 py-0.5 rounded text-slate-700 dark:text-zinc-300 font-medium">example chat</span>
                 </div>
                 <div className="size-9 rounded-xl bg-[#00a884] dark:bg-emerald-600 flex items-center justify-center text-white shadow-sm">
                   <MessageSquare className="size-4" />
@@ -560,7 +560,7 @@ export default function HomePage() {
                   </div>
                   <div className="flex justify-between text-muted-foreground">
                     <span>Tool Cache Status:</span>
-                    <span className="text-foreground font-semibold">Hit (89% Hit Rate, -300ms)</span>
+                    <span className="text-foreground font-semibold">Hit</span>
                   </div>
                   <div className="flex justify-between text-muted-foreground">
                     <span>Memory Context:</span>
@@ -635,7 +635,7 @@ export default function HomePage() {
                   Task Extraction Accuracy
                 </div>
                 <div className="col-span-3 text-muted-foreground">95%</div>
-                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">97% Achieved</div>
+                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">Not measured yet</div>
               </div>
 
               <div className="grid grid-cols-12 p-4 items-center">
@@ -644,16 +644,16 @@ export default function HomePage() {
                   Average Response Time
                 </div>
                 <div className="col-span-3 text-muted-foreground">&lt; 2.5 seconds</div>
-                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">2.1s Average (1.4s at scale)</div>
+                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">Not measured yet</div>
               </div>
 
               <div className="grid grid-cols-12 p-4 items-center">
                 <div className="col-span-5 font-medium flex items-center gap-2">
                   <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
-                  Email Push Alert Latency
+                  Email Alert Check
                 </div>
-                <div className="col-span-3 text-muted-foreground">&lt; 60 seconds</div>
-                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">57s Average</div>
+                <div className="col-span-3 text-muted-foreground">Every 15 minutes</div>
+                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">Not measured yet</div>
               </div>
 
               <div className="grid grid-cols-12 p-4 items-center">
@@ -662,7 +662,7 @@ export default function HomePage() {
                   System Availability / Uptime
                 </div>
                 <div className="col-span-3 text-muted-foreground">99.5%</div>
-                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">99.87% Tested</div>
+                <div className="col-span-4 font-bold text-emerald-600 dark:text-emerald-400 font-mono">Not measured yet</div>
               </div>
 
               <div className="grid grid-cols-12 p-4 items-center">
@@ -741,7 +741,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-4 pt-3 border-t border-border/50 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
-              ✓ Sub-second webhook routing
+              ✓ Signed webhook checks
             </div>
           </div>
 
@@ -755,7 +755,7 @@ export default function HomePage() {
                 <Badge variant="secondary" className="text-[10px]">Gateway</Badge>
               </div>
               <h3 className="text-lg font-bold text-foreground">API Gateway Layer</h3>
-              <p className="text-xs text-muted-foreground mt-1 font-mono">Nginx, Rate Limiter, TLS 1.3</p>
+              <p className="text-xs text-muted-foreground mt-1 font-mono">Nginx, Rate Limiter, HTTPS</p>
               <p className="text-xs text-muted-foreground mt-3 leading-relaxed">
                 Encrypted entry point. Enforces 100 req/min/user rate limits, sanitizes incoming payloads against prompt injection, and manages session tokens.
               </p>
@@ -801,7 +801,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-4 pt-3 border-t border-border/50 text-[11px] text-purple-600 dark:text-purple-400 font-medium">
-              ✓ 89% tool cache hit rate (-300ms)
+              ✓ Per-user tool cache
             </div>
           </div>
 
@@ -821,7 +821,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-4 pt-3 border-t border-border/50 text-[11px] text-pink-600 dark:text-pink-400 font-medium">
-              ✓ 97% task extraction accuracy
+              ✓ Task extraction from email
             </div>
           </div>
 
@@ -841,7 +841,7 @@ export default function HomePage() {
               </p>
             </div>
             <div className="mt-4 pt-3 border-t border-border/50 text-[11px] text-amber-700 dark:text-amber-400 font-medium">
-              ✓ AES-256 AWS KMS encrypted
+              ✓ Encrypted chat history
             </div>
           </div>
         </div>
@@ -967,7 +967,7 @@ export default function HomePage() {
               </tr>
               <tr>
                 <td className="p-4 font-medium">Task Extraction</td>
-                <td className="p-4 font-bold text-emerald-700 dark:text-emerald-400">97% accuracy (unstructured)</td>
+                <td className="p-4 font-bold text-emerald-700 dark:text-emerald-400">Yes (unstructured text)</td>
                 <td className="p-4 text-muted-foreground">Limited heuristics</td>
                 <td className="p-4 text-muted-foreground">Manual tagging</td>
                 <td className="p-4 text-muted-foreground">Limited to docs</td>
@@ -1045,7 +1045,7 @@ export default function HomePage() {
                     Backend Architecture & Agent Loop
                   </p>
                   <p className="text-xs text-muted-foreground leading-relaxed mt-2.5">
-                    Architected the asynchronous FastAPI execution loop, multi-agent dispatch pipeline, and PostgreSQL state persistence.
+                    Architected the asynchronous FastAPI execution loop, agent and tool-routing pipeline, and PostgreSQL state persistence.
                   </p>
                 </div>
               </div>
@@ -1153,15 +1153,15 @@ export default function HomePage() {
                     Security Engineering & Testing
                   </p>
                   <p className="text-xs text-muted-foreground leading-relaxed mt-2.5">
-                    Implemented AWS KMS envelope encryption for OAuth tokens, strict prompt/SQL injection filters, and cross-tenant isolation tests.
+                    Worked on access control, approval of sensitive actions, webhook signatures and data isolation between users.
                   </p>
                 </div>
               </div>
 
               <div className="pt-4 mt-5 border-t border-border/50 flex flex-wrap gap-1.5">
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">AWS KMS</span>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">AES-256</span>
-                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">Pen-Testing</span>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">Access Control</span>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">Encryption</span>
+                <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">Audit Logging</span>
                 <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-muted/60 text-muted-foreground border border-border/60">Sanitization</span>
               </div>
             </div>
@@ -1294,7 +1294,7 @@ export default function HomePage() {
                 Knowledge workers do not lack tools. They lack a way to use them without losing focus. A typical professional moves between Gmail, Google Calendar, Slack, and Google Meet all day, and every switch costs attention, time, and missed commitments.
               </p>
               <p className="text-muted-foreground text-xs leading-relaxed mt-2">
-                CPAA solves this with one conversation on WhatsApp. In rigorous testing, CPAA detected action items with <strong>97% accuracy</strong>, responded in <strong>2.1 seconds average</strong>, delivered email alerts in <strong>57 seconds</strong>, and reached <strong>99.87% uptime</strong>. Continuous user evaluation reported savings of roughly <strong>45 minutes per person per day</strong>.
+                CPAA solves this with one conversation on WhatsApp. It finds tasks in your emails, ranks new messages so that only urgent ones interrupt you, and asks for your approval before it sends anything.
               </p>
             </div>
 
@@ -1311,9 +1311,9 @@ export default function HomePage() {
               <h3 className="text-base font-bold text-foreground mb-2">Six Core Capabilities</h3>
               <ol className="space-y-1.5 text-xs text-muted-foreground list-decimal pl-5">
                 <li><strong>Multi-turn conversation:</strong> Preserves context across 10-message sliding window (98% tested context retention).</li>
-                <li><strong>Automated task extraction:</strong> Identifies action item, owner, urgency, and deadline with 97% accuracy.</li>
+                <li><strong>Automated task extraction:</strong> Identifies action item, owner, urgency, and deadline.</li>
                 <li><strong>Calendar-aware scheduling:</strong> Checks 100% attendee availability, resolves conflicts, handles timezones.</li>
-                <li><strong>Proactive email monitoring:</strong> Push alerts on urgent emails within ~57 seconds.</li>
+                <li><strong>Proactive email monitoring:</strong> New emails are ranked every 15 minutes, and urgent ones are sent to you.</li>
                 <li><strong>Natural-language composition:</strong> Dictate emails and messages with explicit confirmation safeguards.</li>
                 <li><strong>Meeting coordination:</strong> Agendas drawn from emails to post-meeting action summaries.</li>
               </ol>
@@ -1322,11 +1322,11 @@ export default function HomePage() {
             <div>
               <h3 className="text-base font-bold text-foreground mb-2">Security & Trust by Design</h3>
               <ul className="space-y-1.5 text-xs text-muted-foreground list-disc pl-5">
-                <li>OAuth tokens encrypted with AES-256 via AWS KMS.</li>
-                <li>All traffic secured with HTTPS and TLS 1.3.</li>
+                <li>App access tokens held by Composio, not by CPAA.</li>
+                <li>Chat history and notes stored encrypted.</li>
                 <li>24-hour session expiry and 100 req/min rate limit per user.</li>
                 <li>Sanitized inputs protecting against prompt, SQL, and command injection attacks.</li>
-                <li>Zero cross-user data sharing (all 50 test penetration attempts blocked).</li>
+                <li>Every user can reach only their own data.</li>
               </ul>
             </div>
 

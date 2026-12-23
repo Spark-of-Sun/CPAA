@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   RefreshCw
 } from "lucide-react"
+import { HealthList } from "@/components/health-list"
 import { RealisticPhoneSimulator } from "@/components/realistic-phone-simulator"
 
 export default function DashboardPage() {
@@ -333,56 +334,19 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* 6-Layer Engine Architecture Health */}
+          {/* Live service checks */}
           <div className="rounded-2xl border border-border/70 bg-card/40 p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-border/60 pb-3">
-              <div className="flex items-center gap-2">
-                <Activity className="size-4 text-emerald-400" />
-                <h3 className="font-semibold text-sm text-foreground">6-Layer Engine Architecture</h3>
-              </div>
-              <span className="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full font-medium">
-                99.87% Uptime
+            <div className="flex items-center gap-2 border-b border-border/60 pb-3">
+              <Activity className="size-4 text-emerald-400" />
+              <h3 className="font-semibold text-sm text-foreground">Service Status</h3>
+            </div>
+            <HealthList />
+            <div className="rounded-xl bg-primary/5 border border-primary/20 p-3 text-xs text-muted-foreground leading-relaxed">
+              <span className="font-semibold text-foreground flex items-center gap-1 mb-1">
+                <ShieldCheck className="size-3.5 text-primary" />
+                You stay in control
               </span>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3 text-xs">
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30">
-                <span className="text-muted-foreground">API Gateway (Nginx / TLS 1.3)</span>
-                <span className="font-mono text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="size-3" /> Online
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30">
-                <span className="text-muted-foreground">FastAPI Agent Manager</span>
-                <span className="font-mono text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="size-3" /> 2.1s Avg
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30">
-                <span className="text-muted-foreground">Composio Unified Layer</span>
-                <span className="font-mono text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="size-3" /> 89% Cache Hit
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between p-2.5 rounded-lg bg-muted/30">
-                <span className="text-muted-foreground">Task Extraction Accuracy</span>
-                <span className="font-mono text-emerald-400 flex items-center gap-1">
-                  <CheckCircle2 className="size-3" /> 97% Verified
-                </span>
-              </div>
-            </div>
-
-            <div className="pt-1">
-              <div className="rounded-xl bg-primary/5 border border-primary/20 p-3 text-xs text-muted-foreground leading-relaxed">
-                <span className="font-semibold text-foreground flex items-center gap-1 mb-1">
-                  <ShieldCheck className="size-3.5 text-primary" />
-                  AES-256 AWS KMS Security
-                </span>
-                All credentials encrypted per-user. Tested against 50 cross-user penetration scenarios with 100% blocked attempts.
-              </div>
+              Kai asks for your approval before sending messages, inviting people or deleting anything. See everything it has done under Activity.
             </div>
           </div>
         </div>

@@ -37,7 +37,7 @@ export default function TitanPage() {
           </h1>
 
           <p className="mt-6 text-lg sm:text-xl text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-            The flagship multi-agent orchestration architecture powering CPAA. Sub-second tool execution, sliding-window contextual memory, and 97% task extraction accuracy.
+            The agent architecture behind CPAA: only the tools a request needs, a sliding-window memory, and task extraction from your emails and messages.
           </p>
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
@@ -57,27 +57,27 @@ export default function TitanPage() {
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
               <div className="p-6 rounded-2xl glass-card">
-                <p className="text-3xl sm:text-4xl font-black text-emerald-600 dark:text-emerald-400 font-mono">97%</p>
-                <p className="text-xs font-semibold text-foreground mt-2">Extraction Accuracy</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">Unstructured action items</p>
+                <p className="text-3xl sm:text-4xl font-black text-emerald-600 dark:text-emerald-400 font-mono">15 min</p>
+                <p className="text-xs font-semibold text-foreground mt-2">Alert Ranking</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">New items ranked together</p>
               </div>
 
               <div className="p-6 rounded-2xl glass-card">
-                <p className="text-3xl sm:text-4xl font-black text-indigo-600 dark:text-indigo-400 font-mono">2.1s</p>
-                <p className="text-xs font-semibold text-foreground mt-2">Average Response</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">1.4s at 100 concurrent users</p>
+                <p className="text-3xl sm:text-4xl font-black text-indigo-600 dark:text-indigo-400 font-mono">10</p>
+                <p className="text-xs font-semibold text-foreground mt-2">Message Memory</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">Plus searchable history</p>
               </div>
 
               <div className="p-6 rounded-2xl glass-card">
-                <p className="text-3xl sm:text-4xl font-black text-purple-600 dark:text-purple-400 font-mono">150 RPS</p>
-                <p className="text-xs font-semibold text-foreground mt-2">Peak Throughput</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">FastAPI & Redis queue</p>
+                <p className="text-3xl sm:text-4xl font-black text-purple-600 dark:text-purple-400 font-mono">100/min</p>
+                <p className="text-xs font-semibold text-foreground mt-2">Request Limit</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">Per user</p>
               </div>
 
               <div className="p-6 rounded-2xl glass-card">
-                <p className="text-3xl sm:text-4xl font-black text-sky-600 dark:text-sky-400 font-mono">89%</p>
-                <p className="text-xs font-semibold text-foreground mt-2">Tool Cache Hit Rate</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">-300ms latency savings</p>
+                <p className="text-3xl sm:text-4xl font-black text-sky-600 dark:text-sky-400 font-mono">60s</p>
+                <p className="text-xs font-semibold text-foreground mt-2">Result Cache</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">For repeated look-ups</p>
               </div>
             </div>
           </div>
@@ -119,7 +119,7 @@ export default function TitanPage() {
               <div className="size-12 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center">
                 <Lock className="size-6" />
               </div>
-              <h3 className="text-xl font-bold text-foreground">Transient Zero-Retention</h3>
+              <h3 className="text-xl font-bold text-foreground">Short Retention</h3>
               <p className="text-sm text-muted-foreground leading-relaxed">
                 Processes calendar payloads and email bodies in transient memory. No user tokens or private correspondences are retained in prompt caches.
               </p>

@@ -101,12 +101,15 @@ class MemoryService:
             # Silently fail - memory is optional
             return []
     
-    async def delete_memory(self, memory_id: str, user_id: Optional[str] = None) -> bool:
-        """Delete a specific memory"""
+    async def delete_memory(self, memory_id: str, user_id: str) -> bool:
+        """Delete one of this user's memories. False if it isn't theirs."""
         if not self.client:
             return False
         
         try:
+            mem = await asyncio.to_thread(self.client.get, memory_id)
+            if (mem or {}).get("user_id") != user_id:
+                return False
             await asyncio.to_thread(self.client.delete, memory_id=memory_id)
             if user_id:
                 try:

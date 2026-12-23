@@ -17,3 +17,9 @@ temp.py
 *.pem
 *.key
 whatsapp_emulator.py
+logs/
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfvars

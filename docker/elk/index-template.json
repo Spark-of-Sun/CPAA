@@ -1,0 +1,23 @@
+{
+  "index_patterns": ["logs-cpaa-*"],
+  "priority": 500,
+  "data_stream": {},
+  "template": {
+    "lifecycle": { "data_retention": "30d" },
+    "settings": { "number_of_replicas": 0 },
+    "mappings": {
+      "properties": {
+        "@timestamp": { "type": "date" },
+        "level": { "type": "keyword" },
+        "logger": { "type": "keyword" },
+        "instance": { "type": "keyword" },
+        "request_id": { "type": "keyword" },
+        "method": { "type": "keyword" },
+        "route": { "type": "keyword" },
+        "status": { "type": "short" },
+        "ms": { "type": "integer" },
+        "message": { "type": "text" }
+      }
+    }
+  }
+}

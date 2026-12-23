@@ -83,7 +83,7 @@ export function GuestAuthModal({
           </div>
           <div className="flex items-center gap-2.5 text-muted-foreground text-[11px] pt-1 border-t border-border/40">
             <ShieldCheck className="size-3.5 text-primary shrink-0" />
-            <span>Enterprise-grade isolation & AES-256 KMS security</span>
+            <span>Your data is visible only to you</span>
           </div>
         </div>
 

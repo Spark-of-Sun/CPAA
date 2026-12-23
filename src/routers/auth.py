@@ -2,13 +2,12 @@
 import os
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import RedirectResponse
-from starlette.middleware.sessions import SessionMiddleware
-from src.services.auth import oauth, get_logout_url
-from src.services.redis_client import redis_client
+from src.services.auth import PROVIDER, oauth, get_logout_url
+from src.services import audit
 from src.database import async_session
 from src.models.db_models import User
 from src.config import settings
-from sqlalchemy import select
+from sqlalchemy import func, select
 from datetime import datetime
 
 router = APIRouter()
@@ -30,7 +29,17 @@ async def login(request: Request):
         if request.headers.get("x-forwarded-proto") == "https" and redirect_uri.startswith("http://"):
             redirect_uri = redirect_uri.replace("http://", "https://", 1)
 
-    return await oauth.auth0.authorize_redirect(request, redirect_uri)
+    return await oauth.login.authorize_redirect(request, redirect_uri)
+
+
+async def _existing_account(user_id: str, email: str | None, verified) -> str:
+    """The standby provider gives people a new id. Match them to their account by email, but only
+    if the provider confirmed the address: otherwise anyone could claim someone else's account."""
+    if not email or str(verified).lower() != "true":
+        raise HTTPException(status_code=403, detail="Verify your email address first, then sign in again.")
+    async with async_session() as session:
+        known = (await session.execute(select(User.id).where(func.lower(User.email) == email.lower()))).scalars().first()
+    return known or user_id
 
 
 @router.get("/callback")
@@ -38,10 +47,7 @@ async def login(request: Request):
 async def callback(request: Request):
     """Handle Auth0 callback after login"""
     try:
-        token = await oauth.auth0.authorize_access_token(request)
-        
-        # Store user info in session
-        request.session["user"] = token
+        token = await oauth.login.authorize_access_token(request)
         
         # Get user info
         userinfo = token.get("userinfo", {})
@@ -49,6 +55,15 @@ async def callback(request: Request):
         email = userinfo.get("email")
         name = userinfo.get("name")
         picture = userinfo.get("picture")
+        if not user_id:
+            raise HTTPException(status_code=400, detail="Authentication failed")
+
+        if PROVIDER == "cognito":
+            user_id = await _existing_account(user_id, email, userinfo.get("email_verified"))
+
+        # Only the profile goes in the signed session cookie. The full token set is not
+        # needed and can push the cookie past the 4 KB browser limit.
+        request.session["user"] = {"userinfo": {"sub": user_id, "email": email, "name": name, "picture": picture}}
 
         # Save to database
         if user_id:
@@ -82,35 +97,16 @@ async def callback(request: Request):
             except Exception as e:
                 print(f"❌ Error saving user to DB: {e}")
 
-        # Cache user session in Redis
-        if user_id:
-            await redis_client.set(
-                f"user_session:{user_id}",
-                {
-                    "user_id": user_id,
-                    "email": email,
-                    "name": name,
-                    "picture": picture,
-                },
-                ttl=86400  # 24 hours
-            )
-        
+        await audit.record(user_id, "login")
+
         frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
-        response = RedirectResponse(url=f"{frontend_url}/dashboard")
-        if user_id:
-            response.set_cookie(
-                key="cpaa_user_id",
-                value=user_id,
-                max_age=86400,
-                path="/",
-                httponly=False,
-                samesite="lax",
-            )
-        return response
-    
+        return RedirectResponse(url=f"{frontend_url}/dashboard")
+
+    except HTTPException:
+        raise
     except Exception as e:
         print("AUTH ERROR:", str(e))
-        raise HTTPException(status_code=400, detail=f"Authentication failed: {str(e)}")
+        raise HTTPException(status_code=400, detail="Authentication failed")
 
 
 @router.get("/logout")
@@ -118,61 +114,25 @@ async def logout(request: Request):
     """Logout user and clear session"""
     user = request.session.get("user", {})
     userinfo = user.get("userinfo", {})
-    user_id = userinfo.get("sub") or request.cookies.get("cpaa_user_id")
-    
-    if user_id:
-        await redis_client.delete(f"user_session:{user_id}")
-    
+    await audit.record(userinfo.get("sub"), "logout")
     request.session.clear()
     
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
     response = RedirectResponse(url=get_logout_url(frontend_url))
-    response.delete_cookie(key="cpaa_user_id", path="/")
+    response.delete_cookie(key="cpaa_user_id", path="/")  # set by older versions
     response.delete_cookie(key="session", path="/")
     return response
 
 
-@router.get("/me")
-async def get_current_user(request: Request):
-    """Get current authenticated user"""
-    user = request.session.get("user")
-    if user:
-        userinfo = user.get("userinfo", {})
-        return {
-            "user_id": userinfo.get("sub"),
-            "email": userinfo.get("email"),
-            "name": userinfo.get("name"),
-            "picture": userinfo.get("picture"),
-        }
-    
-    # Fallback to cpaa_user_id cookie verified against Redis
-    user_id = request.cookies.get("cpaa_user_id")
-    if user_id:
-        cached = await redis_client.get(f"user_session:{user_id}")
-        if cached and isinstance(cached, dict):
-            request.session["user"] = {"userinfo": cached}
-            return {
-                "user_id": cached.get("user_id", user_id),
-                "email": cached.get("email"),
-                "name": cached.get("name"),
-                "picture": cached.get("picture"),
-            }
-    
-    raise HTTPException(status_code=401, detail="Not authenticated")
-
-
-# Dependency to get current user
 async def get_current_user_dep(request: Request) -> dict:
-    """Dependency to require authentication"""
-    user = request.session.get("user")
-    if user:
-        return user.get("userinfo", {})
-    
-    user_id = request.cookies.get("cpaa_user_id")
-    if user_id:
-        cached = await redis_client.get(f"user_session:{user_id}")
-        if cached and isinstance(cached, dict):
-            request.session["user"] = {"userinfo": cached}
-            return cached
+    """Dependency to require authentication. Returns the profile with a non-empty "sub"."""
+    userinfo = (request.session.get("user") or {}).get("userinfo") or {}
+    if not userinfo.get("sub"):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return userinfo
 
-    raise HTTPException(status_code=401, detail="Not authenticated")
+
+@router.get("/me")
+async def get_current_user(user: dict = Depends(get_current_user_dep)):
+    """Get current authenticated user"""
+    return {"user_id": user["sub"], "email": user.get("email"), "name": user.get("name"), "picture": user.get("picture")}

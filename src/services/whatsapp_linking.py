@@ -1,4 +1,5 @@
 """WhatsApp number linking service - Phone OTP only"""
+import json
 import secrets
 import string
 from datetime import datetime, timezone
@@ -27,6 +28,32 @@ class WhatsAppLinkingService:
         """Generate a 6-digit OTP"""
         return ''.join(secrets.choice(string.digits) for _ in range(self.OTP_LENGTH))
     
+    @staticmethod
+    def normalize_phone(phone: str) -> str:
+        """Digits only, the way WhatsApp sends numbers (+91 98... -> 9198...)"""
+        return "".join(c for c in phone or "" if c.isdigit())
+
+    async def create_dashboard_code(self, auth0_user_id: str) -> str:
+        """Code shown on the dashboard, for the user to send from WhatsApp. Replaces any earlier one."""
+        await redis_client._ensure_connected()
+        old = await redis_client.client.get(f"dashboard_code_of:{auth0_user_id}")
+        if old:
+            await redis_client.delete(f"dashboard_code:{old}")
+        ttl = self.OTP_EXPIRY_MINUTES * 60
+        for _ in range(5):
+            code = self._generate_otp()
+            if await redis_client.client.set(f"dashboard_code:{code}", json.dumps({"auth0_user_id": auth0_user_id}), nx=True, ex=ttl):
+                await redis_client.client.set(f"dashboard_code_of:{auth0_user_id}", code, ex=ttl)
+                return code
+        raise RuntimeError("Could not generate a unique code")
+
+    async def create_phone_otp(self, phone_number: str) -> str:
+        """OTP asked for from WhatsApp, to be typed on the dashboard by whoever is signed in there."""
+        code = self._generate_otp()
+        await redis_client.set(f"phone_otp:whatsapp:{phone_number}", {"code": code, "attempts": 0},
+                               ttl=self.OTP_EXPIRY_MINUTES * 60)
+        return code
+
     async def send_otp(self, auth0_user_id: str, phone_number: str) -> str:
         """
         Generate and store OTP for phone verification.
@@ -53,6 +80,9 @@ class WhatsAppLinkingService:
         """Verify OTP and link phone to user"""
         key = f"phone_otp:{auth0_user_id}:{phone_number}"
         otp_data = await redis_client.get(key)
+        if not otp_data:  # maybe the user asked for it from WhatsApp instead
+            key = f"phone_otp:whatsapp:{phone_number}"
+            otp_data = await redis_client.get(key)
         
         if not otp_data:
             return {"success": False, "error": "OTP expired. Please request a new one."}
@@ -127,11 +157,6 @@ class WhatsAppLinkingService:
             ttl=None
         )
         
-        # Sync MCP config
-        mcp_config = await redis_client.get(f"user_mcp_config:{auth0_user_id}")
-        if mcp_config:
-            await redis_client.set(f"user_mcp_config:{phone_number}", mcp_config)
-        
     async def unlink(self, auth0_user_id: str) -> bool:
         """Unlink WhatsApp from user"""
         phone = await redis_client.get(f"user_whatsapp:{auth0_user_id}")
@@ -170,7 +195,6 @@ class WhatsAppLinkingService:
         # Remove from Redis
         await redis_client.delete(f"user_whatsapp:{auth0_user_id}")
         await redis_client.delete(f"whatsapp_user:{phone}")
-        await redis_client.delete(f"user_mcp_config:{phone}")
         
         return True
     

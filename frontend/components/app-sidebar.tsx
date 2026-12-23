@@ -16,7 +16,12 @@ import {
   ShieldCheck,
   CheckCircle2,
   LogIn,
-  Eye
+  Eye,
+  Bell,
+  ListTodo,
+  BookOpen,
+  MessagesSquare,
+  History
 } from "lucide-react"
 
 import { api, User, LinkingStatus } from "@/lib/api"
@@ -65,10 +70,40 @@ const navItems = [
     badge: "Tools" 
   },
   { 
+    title: "Triggers", 
+    url: "/dashboard/triggers", 
+    icon: Bell,
+    badge: "Alerts" 
+  },
+  { 
+    title: "Tasks", 
+    url: "/dashboard/tasks", 
+    icon: ListTodo,
+    badge: null 
+  },
+  { 
     title: "Agent Memory", 
     url: "/dashboard/memory", 
     icon: Brain,
     badge: "Vector" 
+  },
+  { 
+    title: "Knowledge", 
+    url: "/dashboard/knowledge", 
+    icon: BookOpen,
+    badge: null 
+  },
+  { 
+    title: "Chat History", 
+    url: "/dashboard/history", 
+    icon: MessagesSquare,
+    badge: null 
+  },
+  { 
+    title: "Activity", 
+    url: "/dashboard/activity", 
+    icon: History,
+    badge: null 
   },
 ]
 

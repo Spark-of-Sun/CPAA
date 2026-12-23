@@ -62,7 +62,7 @@ const CONVERSATION_SCRIPT: {
     agent: "Yes, Marcus emailed at 8:14 AM. 3 action items extracted:\n1. Update slide 8 OPEX forecast\n2. Attach finalized hiring plan\n3. Resend by 4:00 PM today\n\nI have prepared a draft reply with the changes. Shall I send it?",
     toolPill: {
       type: 'email',
-      label: '✉️ Gmail: 3 action items extracted with 97% confidence'
+      label: '✉️ Gmail: 3 action items extracted'
     },
     timeSaved: "+25m saved"
   },
@@ -271,7 +271,7 @@ export function RealisticPhoneSimulator() {
                   {isTyping ? (
                     <span className="text-white dark:text-emerald-400 font-medium animate-pulse">typing...</span>
                   ) : (
-                    "online • 2.1s response"
+                    "online"
                   )}
                 </p>
               </div>
@@ -292,7 +292,7 @@ export function RealisticPhoneSimulator() {
             {/* Encryption Pill */}
             <div className="flex justify-center my-1">
               <span className="text-[9px] text-[#54656f] bg-[#ffeecd] border border-[#f0dfba] dark:text-[#ffd279] dark:bg-[#182229] dark:border-[#222d34] px-2.5 py-1 rounded-md text-center max-w-[260px] leading-tight">
-                🔒 Messages are end-to-end encrypted with AES-256 AWS KMS.
+                🔒 Example conversation
               </span>
             </div>
 

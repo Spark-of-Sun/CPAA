@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     # Database
     database_url: str = ""
     
+    # "local" (default) or "production". Production enforces webhook signatures and real secrets.
+    mode: str = "local"
+
     # App Secret
     secret_key: str = "change-me-in-production"
     
@@ -24,6 +27,7 @@ class Settings(BaseSettings):
     whatsapp_verify_token: str = ""
     whatsapp_access_token: str = ""
     whatsapp_phone_number_id: str = ""
+    whatsapp_app_secret: str = ""  # Meta App Secret, used to verify X-Hub-Signature-256
     
     # Redis
     redis_url: str = "redis://localhost:6379"
@@ -32,6 +36,16 @@ class Settings(BaseSettings):
     redis_db: int = 0
     redis_password: str = ""
     session_cache_ttl: int = 3600
+
+    # Running behind an AWS load balancer instead of nginx (deploy/aws)
+    behind_alb: bool = False
+    strip_path_prefix: str = ""  # "/api" behind the load balancer
+
+    # Limits
+    rate_limit_per_minute: int = 100          # API requests per user (or IP when logged out)
+    whatsapp_rate_limit_per_minute: int = 30  # WhatsApp messages per phone number
+    audit_retention_days: int = 365           # the database refuses to delete newer entries
+    conversation_retention_days: int = 365
     
     # Composio
     composio_api_key: str = ""
@@ -97,6 +111,10 @@ class Settings(BaseSettings):
             return v.strip().strip('"').strip("'")
         return v or ""
 
+    @property
+    def is_production(self) -> bool:
+        return self.mode.strip().lower() == "production"
+
     def get_effective_model_id(self) -> str:
         """Returns the configured model_id or the optimal default for the provider."""
         provider = self.model_provider.lower()
@@ -125,10 +143,10 @@ class Settings(BaseSettings):
                 return "apac.amazon.nova-pro-v1:0"
             return "amazon.nova-pro-v1:0"
         elif provider == "claude":
-            return "claude-3-5-sonnet-20241022"
+            return "claude-sonnet-4-5"
         elif provider == "openai":
             return "gpt-4o"
-        return "gemini-2.5-flash"
+        return "gemini-3.5-flash-lite"
     
     model_config = {
         "env_file": ".env",

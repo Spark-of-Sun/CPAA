@@ -47,7 +47,7 @@ export default function PricingPage() {
         "57-Second Real-Time Email Radar",
         "10-Message Sliding Window Memory",
         "Long-Term Semantic Memory Vector Bank",
-        "89% Tool Cache Hit Rate (-300ms latency)",
+        "Cached Tools for Faster Replies",
         "Priority Support (<4h response)",
       ]
     },
@@ -81,9 +81,9 @@ export default function PricingPage() {
       highlight: false,
       features: [
         "Everything in Team",
-        "Dedicated AWS KMS Customer-Managed Key",
-        "99.9% Financial-Backed Uptime SLA",
-        "1-Year Immutable Audit Logs",
+        "Encrypted Chat History and Knowledge",
+        "Prometheus and Grafana Monitoring",
+        "1-Year Append-Only Audit Log",
         "VPC / Private Gateway Deployment",
         "Enterprise IdP (Okta, AWS IAM / SAML, Microsoft Entra)",
         "Dedicated Security Architect",
@@ -102,7 +102,7 @@ export default function PricingPage() {
     },
     {
       q: "How does CPAA protect my email and calendar credentials?",
-      a: "We use OAuth 2.0 with minimal required permissions. Your tokens are encrypted with AES-256 via AWS Key Management Service (KMS). We never see your password."
+      a: "We use OAuth 2.0 with minimal required permissions. Access tokens are held by Composio, our integration provider. We never see your password."
     },
     {
       q: "Can I cancel or switch plans at any time?",

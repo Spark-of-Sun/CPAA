@@ -35,7 +35,7 @@ export default function DpaPage() {
           <section className="space-y-2">
             <h2 className="text-base font-bold text-foreground">3. Technical & Organizational Measures (TOMs)</h2>
             <ul className="list-disc pl-5 space-y-1 text-muted-foreground text-xs">
-              <li><strong>Encryption:</strong> AES-256 encryption at rest with AWS KMS envelope encryption; TLS 1.3 in transit.</li>
+              <li><strong>Encryption:</strong> Chat history, notes and notification content are encrypted before storage (AES-256); HTTPS in transit.</li>
               <li><strong>Isolation:</strong> Strict tenant boundaries prohibiting cross-account data leakage (validated by 50 adversarial tests).</li>
               <li><strong>Access Control:</strong> Role-based access with multi-factor authentication for all internal operations.</li>
               <li><strong>Incident Response:</strong> Commitment to notify affected controllers within 48 hours of any verified security incident.</li>

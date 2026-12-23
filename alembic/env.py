@@ -3,6 +3,7 @@ from logging.config import fileConfig
 from sqlalchemy import engine_from_config, pool
 from alembic import context
 import os
+import re
 import sys
 
 # Add src to path
@@ -17,6 +18,8 @@ config = context.config
 # Convert async URL to sync URL for Alembic
 # postgresql+asyncpg:// -> postgresql://
 sync_url = settings.database_url.replace("+asyncpg", "").replace("postgresql://", "postgresql+psycopg2://")
+# asyncpg spells it ssl=require, psycopg2 spells it sslmode=require
+sync_url = re.sub(r"([?&])ssl=", r"\1sslmode=", sync_url)
 config.set_main_option("sqlalchemy.url", sync_url.replace("%", "%%"))
 
 if config.config_file_name is not None:

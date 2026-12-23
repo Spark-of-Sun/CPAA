@@ -65,7 +65,7 @@ export default function RequestAccessPage() {
               </div>
               <h3 className="text-2xl font-bold text-foreground">Application Received</h3>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Thank you for applying to the CPAA pilot. We are onboarding new organizations weekly to maintain strict 99.87% SLA and personalized support.
+                Thank you for applying to the CPAA pilot. We review requests as they come in and will contact you by email.
               </p>
               <div className="pt-4">
                 <Button asChild className="bg-primary text-primary-foreground">
@@ -152,7 +152,7 @@ export default function RequestAccessPage() {
 
               <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground pt-2">
                 <ShieldCheck className="size-4 text-emerald-400" />
-                <span>Zero data sharing • Protected by AES-256 AWS KMS</span>
+                <span>Used only to review your request</span>
               </div>
             </form>
           )}

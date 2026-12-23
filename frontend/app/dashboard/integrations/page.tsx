@@ -416,7 +416,7 @@ export default function IntegrationsPage() {
                 </Badge>
               </div>
               <p className="text-xs text-muted-foreground mt-1 max-w-xl leading-relaxed">
-                Connects Google Cloud Pub/Sub to monitor incoming emails in real-time. CPAA detects high-urgency messages, extracts action items, and sends proactive WhatsApp alerts.
+                Collects new emails and ranks them together every 15 minutes. Urgent ones are sent to you on WhatsApp, and tasks are saved to your list.
               </p>
             </div>
           </div>
@@ -848,7 +848,7 @@ export default function IntegrationsPage() {
         <div>
           <h4 className="text-xs font-semibold text-foreground">OAuth 2.0 Security & Dynamic Token Isolation</h4>
           <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-            All tool integrations negotiate short-lived, encrypted OAuth access tokens directly with provider APIs. Sensitive access tokens are protected with AWS KMS envelope encryption. You retain granular permission control and can disconnect any integration at any time.
+            You sign in on each app&apos;s own page. Access tokens are held by Composio, our integration provider, not by CPAA. You retain granular permission control and can disconnect any integration at any time.
           </p>
         </div>
       </div>
