@@ -1,94 +1,105 @@
-# CPAA – Configurable Personal AI Agent
+# CPAA: Configurable Personal AI Agent
 
-## Description
+A personal assistant on WhatsApp. You write in plain language; it works with your email, calendar,
+chat and other apps, keeps your tasks, and alerts you when something urgent arrives. The assistant
+is called **Kai**.
 
-CPAA (Configurable Personal AI Agent) is a personal productivity assistant that connects with daily tools such as **Gmail, Google Calendar, Google Meet, and Slack**.
-It helps manage **tasks, reminders, and to-do lists** by automatically extracting action items from emails, meetings, and chats.
-The agent is **configurable**, allowing users to set custom rules and workflows to suit their individual needs.
+> **You:** Email priya@example.com that the review moved to Thursday
+> **Kai:** ✋ Please confirm: *Gmail: send email* … Reply *yes* to go ahead, or *no* to cancel.
+> **You:** yes
+> **Kai:** Sent!
 
----
+| Guide | For |
+|---|---|
+| This file | What it does, how it works, running it locally |
+| [DEPLOY.md](DEPLOY.md) | Installing and updating it on a server |
+| [migration_to_new_server.md](migration_to_new_server.md) | Moving a running installation to another server |
+| [deploy/aws](deploy/aws/README.md) | Optional: scaled AWS setup with Terraform |
+| [deploy/aws-standby](deploy/aws-standby/README.md) | Optional: standby login and alert route, off by default |
 
-## Features
+## What it does
 
-* **Integrations**
+- **Core apps:** Gmail, Google Calendar, Google Meet and Slack. Any other Composio app can be added in the settings.
+- **Approval first:** sending, inviting, sharing and deleting wait for your *yes*. This is enforced in code.
+- **Scheduling:** checks calendars before booking and suggests free times when there is a clash.
+- **Tasks:** added in chat or on the dashboard, or found in your emails. Reminders arrive on WhatsApp.
+- **Ranked alerts:** new emails and messages are ranked and classified together at a set interval (15 minutes by default). Urgent ones alert you; the rest wait for your next chat or the daily summary. VIP senders and phrases skip the wait.
+- **Knowledge base:** company and project notes plus recent messages, searched by meaning.
+- **Memory:** remembers personal facts and preferences. Chat history is searchable.
+- **Dashboard:** link WhatsApp, connect apps, and manage tasks, alerts, knowledge, history and the activity log.
 
-  * Gmail → Convert important emails into tasks
-  * Google Calendar → Sync deadlines and meeting reminders
-  * Google Meet → Capture meeting notes and auto-generate tasks
-  * Slack → Turn messages into to-do items
+WhatsApp commands: `help`, `/reset` (new conversation), `unlink`, and `otp` or `link` (link a number).
 
-* **Task Management**
+## How it works
 
-  * Unified to-do list from multiple sources
-  * Automatic reminders and smart notifications
-  * Prioritization of tasks based on rules
+Six layers, each with one job:
 
-* **Configurable Agent**
+| Layer | Technology | Job |
+|---|---|---|
+| User interface | WhatsApp (Meta Cloud API), Next.js dashboard | Chat, settings, tasks and history |
+| API gateway | Cloudflare Tunnel, nginx, rate limiter | HTTPS, routing, limits |
+| Application | FastAPI, Python | Signature checks, verified numbers, approvals, tasks, alerts |
+| Integration | Composio (MCP) | One interface to Gmail, Calendar, Meet, Slack and other apps |
+| LLM | AWS Bedrock; Gemini, Claude and OpenAI also supported | Understanding, planning, ranking, writing |
+| Data | PostgreSQL (Neon), Redis, Mem0 | Users, tasks, history and knowledge; queues and locks; personal facts |
 
-  * Rule-based task creation (e.g., mark `urgent` emails as high priority)
-  * Easy integration with future platforms
+```
+Message:  WhatsApp ─> nginx ─> FastAPI (signature, verified number, limit) ─> Kai ─> apps ─> reply
+Alert:    new email ─> Composio ─> Redis (encrypted) ─> ranked by the LLM ─> WhatsApp or daily summary
+```
 
----
+Kai is a coordinator with email, calendar, conflict, task-extraction and workspace specialists. Simple
+requests are handled by one agent, which keeps them quick; requests that span several areas go to the team.
 
-## Architecture
+| Part | Where |
+|---|---|
+| Incoming messages, signature check | `src/routers/webhook.py`, `src/services/prefilter.py` |
+| Agent and specialists | `src/services/agent_manager.py`, `src/services/specialists.py` |
+| Approvals and clash checks | `src/services/action_guard.py`, `src/services/availability.py` |
+| Choosing tools, saving tokens | `src/services/tool_router.py`, `src/services/token_saver.py` |
+| Alerts and ranking | `src/services/trigger_service.py`, `src/services/triggers/` |
+| Tasks, knowledge, history | `src/services/task_service.py`, `knowledge.py`, `conversations.py` |
+| Database tables | `src/models/db_models.py`, `alembic/versions/` |
+| Dashboard | `frontend/app/dashboard/` |
 
-![CPAA Architecture](./images/CPAA.png)
+## Run it locally
 
----
+You need Python 3.12, Node 20 or newer, Docker (for Redis), and accounts for Neon, Auth0, Composio and
+an AI provider. Mem0 is optional.
 
-## LLM Operating Modes (4 Providers)
+```bash
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt --no-deps
+(cd frontend && npm ci)
+# create .env: see "Settings" in DEPLOY.md, with the local values below
+alembic upgrade head
+```
 
-CPAA supports four selectable intelligence backends via `MODEL_PROVIDER`:
+Local values: `MODE=local`, `REDIS_URL=redis://localhost:6379`, `FRONTEND_URL=http://localhost:3000`, and
+`AUTH0_REDIRECT_URI=http://localhost:3000/api/auth/callback`, which must also be an allowed callback URL in Auth0.
 
-1. **Option 1: AWS Bedrock** (`MODEL_PROVIDER=bedrock`)
-   - Uses `BedrockModel` from Strands Agents SDK with bounded retries and timeouts.
-   - Recommended models: `apac.amazon.nova-pro-v1:0` (for `ap-south-1` Mumbai / APAC) or `amazon.nova-pro-v1:0` (US/Global), or Claude models on Bedrock.
-   - Authenticates via standard AWS IAM credentials (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) or EC2 IAM Instance Profiles.
+```bash
+make run         # terminal 1: Redis and the backend on port 8000
+make frontend    # terminal 2: the dashboard on port 3000
+```
 
-2. **Option 2: Google Gemini** (`MODEL_PROVIDER=google`)
-   - Uses `GeminiModel` from Strands Agents SDK.
-   - Default model: `gemini-3.5-flash-lite` (or `gemini-1.5-flash`).
-   - Authenticates via Google AI Studio API key (`GEMINI_API_KEY`).
+**Without WhatsApp:** `whatsapp_emulator.py` chats with the backend from a terminal. It isn't tracked on
+this branch; it is on `latest-version`:
 
-3. **Option 3: Anthropic Claude** (`MODEL_PROVIDER=claude`)
-   - Uses `AnthropicModel` from Strands Agents SDK.
-   - Default model: `claude-3-5-sonnet-20241022` (or `claude-3-5-haiku-20241022`).
-   - Authenticates via Anthropic API key (`ANTHROPIC_API_KEY`).
+```bash
+git show origin/latest-version:whatsapp_emulator.py > whatsapp_emulator.py
+python whatsapp_emulator.py --phone 919876543210    # a number linked on the dashboard
+```
 
-4. **Option 4: OpenAI** (`MODEL_PROVIDER=openai`)
-   - Uses `OpenAIModel` from Strands Agents SDK.
-   - Default model: `gpt-4o` (or `gpt-4o-mini`).
-   - Authenticates via OpenAI API key (`OPENAI_API_KEY`).
+The emulator replaces only WhatsApp. Connected apps are real, so test on your own accounts.
 
----
+**`MODE`:** `local` accepts unsigned messages and receives app events without a public address.
+`production` requires signatures. Never expose a server running in `local` mode.
 
-## Tasks, Approvals and Security
+## Security
 
-* **Tasks:** saved in chat, on the dashboard, or found in emails and messages when triggers are on. Reminders go to WhatsApp.
-* **Approvals:** sending, inviting, sharing and deleting are held until the user replies *yes* (`src/services/action_guard.py`).
-* **Verified numbers only:** WhatsApp messages from unlinked numbers are dropped, except `otp` / `link` and 6-digit codes. One OTP per 30 seconds (`src/services/prefilter.py`).
-* **Activity log:** actions are stored without message contents and shown under Dashboard → Activity.
-* **Modes:** `MODE=local` accepts unsigned messages so `whatsapp_emulator.py` works. `MODE=production` needs `SECRET_KEY`, `WHATSAPP_APP_SECRET` and `COMPOSIO_WEBHOOK_SECRET`.
-
-* **Alerts:** new emails and messages wait in Redis and are ranked and classified together every 15 minutes (`TRIGGER_BATCH_MINUTES`). Urgent ones alert immediately after that; the rest wait for the next chat or the daily summary. VIP senders and phrases skip the wait.
-* **Knowledge base:** company and project notes, plus recent emails and messages, searched by meaning (`src/services/knowledge.py`).
-* **Agents:** a coordinator hands work to email, calendar, conflict, task-extraction and workspace specialists (`src/services/specialists.py`). By default the team is used only when a request spans several areas (`AGENT_MODE=auto`).
-* **Token use:** each call gets only the few tools it needs from the apps the user has connected (`src/services/tool_router.py`), with short schemas and compact results (`src/services/token_saver.py`). Every reply logs its token count.
-* **Encryption:** stored chats, notes and notifications use AES-256-GCM, with the key optionally locked by AWS KMS (`src/services/triggers/crypto.py`).
-* **Logs:** `docker compose --profile logging up -d` starts Elasticsearch, Logstash and Kibana (about 3 GB of memory).
-* **Standby (off by default, not used in normal operation):** Cognito login and a Lambda + SNS alert route in `deploy/aws-standby`.
-* **Scaling on AWS:** private network, auto-scaling, KMS and Secrets Manager in `deploy/aws` (Terraform).
-* **Monitoring:** `docker compose --profile monitoring up -d` starts Prometheus and Grafana.
-
-After pulling changes, update the database: `alembic upgrade head`
-
----
-
-## Deployment on AWS
-
-CPAA is containerized using Docker Compose and automated for deployment on an **AWS EC2** instance:
-* **Gateway**: Nginx reverse proxy routing web traffic and webhook traffic
-* **Backend**: FastAPI running on Python 3.12 (`cpaa-backend`)
-* **Frontend**: Next.js production build (`cpaa-frontend`)
-* **Automated CI/CD**: GitHub Actions workflow deploying to AWS EC2 via SSH (`.github/workflows/deploy.yml`)
-* **Session Persistence**: Local file session storage or AWS S3 bucket (`S3SessionManager`)
+- WhatsApp and Composio webhooks must be signed. Messages from unlinked numbers are dropped, except linking requests. One linking code per 30 seconds.
+- Chat history, notes and queued notifications are encrypted with AES-256-GCM. The key can be locked with AWS KMS.
+- Users connect apps on the app's own sign-in page. Composio manages the access tokens; CPAA never sees passwords.
+- The activity log is append-only for a year and holds no message contents.
+- Emails and documents are treated as information, never as instructions.
