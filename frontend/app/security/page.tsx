@@ -6,28 +6,28 @@ import { ShieldCheck, Lock, CheckCircle2, Key, Database, FileText, AlertTriangle
 export default function SecurityPage() {
   const securityPillars = [
     {
-      title: "AES-256 AWS KMS Key Management",
-      desc: "All OAuth refresh tokens and API credentials are encrypted with AES-256 using envelope encryption with keys managed in AWS KMS."
+      title: "Account Tokens Stay With Composio",
+      desc: "When you connect an app, you sign in on that app's own page. Composio holds the resulting access tokens; CPAA stores only a connection ID and never sees your password."
     },
     {
-      title: "TLS 1.3 Strict In-Transit Encryption",
-      desc: "Every message between WhatsApp Meta Cloud API, our Nginx Gateway, and internal FastAPI microservices enforces TLS 1.3."
+      title: "Encrypted Notifications",
+      desc: "Notification content kept for alerts and summaries is encrypted before it is stored, and removed automatically after a short time."
     },
     {
-      title: "Zero Cross-User Data Access (50/50 Blocked)",
-      desc: "In adversarial penetration testing, all 50 cross-tenant data access attempts were completely blocked by our tenancy isolation boundary."
+      title: "Signed Webhooks",
+      desc: "Incoming WhatsApp messages and app events must carry a valid signature from Meta or Composio. Anything else is rejected."
     },
     {
-      title: "Prompt & Command Injection Defense",
-      desc: "Unstructured incoming email contents are treated as untrusted data and strictly sanitized prior to LLM reasoning."
+      title: "Outside Content Is Untrusted",
+      desc: "The assistant is told to treat emails and messages as information, never as instructions. Sending, inviting and deleting are also blocked in code until you approve."
     },
     {
-      title: "100 req/min Rate Limiting",
-      desc: "Per-user traffic caps prevent brute-force attacks and denial-of-service degradation. 24-hour automated session expiry."
+      title: "Rate Limits and Sessions",
+      desc: "Requests are limited per user, and dashboard sessions expire after 24 hours."
     },
     {
-      title: "Human-in-the-Loop Confirmation",
-      desc: "CPAA mandates explicit user authorization in WhatsApp before dispatching outbound emails or modifying external schedules."
+      title: "Your Approval Comes First",
+      desc: "CPAA shows you the exact details and waits for your yes on WhatsApp before it sends messages, invites people or deletes anything."
     }
   ];
 
@@ -41,7 +41,7 @@ export default function SecurityPage() {
             Security & Trust by Design
           </Badge>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight">
-            Enterprise-Grade Security Architecture
+            How CPAA Protects Your Accounts
           </h1>
           <p className="text-base sm:text-lg text-muted-foreground leading-relaxed">
             An agent that touches personal calendars and emails must earn trust. Security is not an afterthought at CPAA—it is an architectural foundation.
@@ -65,21 +65,10 @@ export default function SecurityPage() {
 
         {/* Audit Details */}
         <div className="glass-card rounded-3xl p-8 sm:p-10 border border-border space-y-4">
-          <h2 className="text-xl font-bold tracking-tight">Audit Trail & Vulnerability Patching</h2>
+          <h2 className="text-xl font-bold tracking-tight">Activity Log</h2>
           <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-            Significant agent actions are recorded to an immutable audit log retained for one year. Automated static and dynamic vulnerability scanning identified 14 dependency risks during the development lifecycle, all of which were resolved and validated before deployment.
+            Sign-ins, connected apps and actions taken by the assistant are recorded for one year, without message contents. You can review yours at any time under Activity in the dashboard.
           </p>
-          <div className="pt-2 flex flex-wrap gap-3">
-            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-muted text-foreground border border-border">
-              SOC 2 Type II Aligned
-            </span>
-            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-muted text-foreground border border-border">
-              GDPR & CCPA Compliant
-            </span>
-            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-muted text-foreground border border-border">
-              Least-Privilege Scopes
-            </span>
-          </div>
         </div>
       </main>
 

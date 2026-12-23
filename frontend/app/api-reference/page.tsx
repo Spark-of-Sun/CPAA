@@ -37,7 +37,7 @@ export default function ApiReferencePage() {
     {
       method: 'POST',
       path: '/tools/triggers/gmail',
-      desc: 'Sets up Google Cloud Pub/Sub real-time webhook listener for incoming emails.',
+      desc: 'Turns on alerts for incoming emails. New emails are ranked together every 15 minutes.',
       req: '{}',
       res: '{\n  "status": "success",\n  "configured": true,\n  "latency_sla": "<60s"\n}'
     },

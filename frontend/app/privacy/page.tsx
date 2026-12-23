@@ -32,7 +32,7 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-5 space-y-1 text-muted-foreground text-xs">
               <li><strong>Account Identifiers:</strong> Name, verified email address, and profile picture provided by Auth0.</li>
               <li><strong>WhatsApp Phone Number:</strong> Used solely to authenticate and deliver 2-way agent responses.</li>
-              <li><strong>Encrypted OAuth Tokens:</strong> Stored using AES-256 envelope encryption via AWS KMS to execute authorized tool actions.</li>
+              <li><strong>Connected Accounts:</strong> Access tokens are held by Composio, our integration provider. CPAA stores a connection ID and its status.</li>
               <li><strong>Agent Semantic Memory:</strong> Explicit preferences (e.g. "I prefer 30-min meetings") saved by you into your isolated vector store.</li>
             </ul>
           </section>
@@ -47,7 +47,7 @@ export default function PrivacyPage() {
           <section className="space-y-2">
             <h2 className="text-base font-bold text-foreground">3. User Isolation & Penetration Guarantees</h2>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              Every user's context is partitioned with strict tenancy boundaries. In standardized penetration testing, 100% of adversarial cross-user memory retrieval attempts were blocked.
+              Every user's context is partitioned with strict tenancy boundaries.
             </p>
           </section>
 

@@ -1,8 +1,8 @@
 """Connection management routes"""
-from fastapi import APIRouter, Request, Depends, HTTPException
-from typing import List
+from fastapi import APIRouter, Depends, HTTPException
 from src.services.composio_service import composio_service
 from src.routers.auth import get_current_user_dep
+from src.services import audit
 
 router = APIRouter()
 
@@ -42,6 +42,7 @@ async def delete_connection(
     if not success:
         raise HTTPException(status_code=404, detail="Connection not found")
     
+    await audit.record(user_id, "tool.disconnect", connection_id)
     return {"status": "deleted"}
 
 
@@ -60,33 +61,3 @@ async def refresh_connection(
     return {"status": "refreshed", "connection": result}
 
 
-# WhatsApp user connection endpoints (no Auth0 required)
-@router.post("/whatsapp/{phone_number}/connect/{toolkit_name}")
-async def connect_whatsapp_user_tool(
-    phone_number: str,
-    toolkit_name: str,
-    request: Request
-):
-    """Generate connection link for WhatsApp user"""
-    user_id = phone_number  # Use phone number as user_id
-    
-    result = await composio_service.initiate_connection(
-        user_id=user_id,
-        toolkit=toolkit_name,
-        callback_url=str(request.base_url) + "connections/whatsapp/callback"
-    )
-    
-    return result
-
-
-@router.get("/whatsapp/callback")
-async def whatsapp_tool_callback(request: Request):
-    """Handle OAuth callback for WhatsApp users"""
-    return {"status": "connected", "message": "Tool connected! Return to WhatsApp."}
-
-
-@router.get("/whatsapp/{phone_number}")
-async def list_whatsapp_connections(phone_number: str):
-    """List connections for a WhatsApp user"""
-    connections = await composio_service.list_connections(phone_number)
-    return {"connections": connections}

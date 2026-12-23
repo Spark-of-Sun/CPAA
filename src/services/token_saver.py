@@ -1,0 +1,169 @@
+"""Keeps model calls small: shorter tool schemas, compact tool results, trimmed history."""
+import json
+import os
+import re
+from typing import Any, Dict, List
+
+from strands.types.tools import AgentTool
+
+RESULT_CHARS = int(os.getenv("TOOL_RESULT_CHARS", "6000"))  # about 1,500 tokens
+OLD_RESULT_CHARS = 300
+MAX_OPTIONAL = 6  # optional parameters described in full; the rest are only named
+
+
+# ── tool schemas ────────────────────────────────────────────────────────────
+
+def _short(text: Any, limit: int) -> str:
+    text = " ".join(str(text or "").split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    end = max(cut.rfind(". "), cut.rfind("; "))
+    return cut[:end + 1] if end > limit // 2 else cut.rsplit(" ", 1)[0] + "…"
+
+
+def _slim(schema: Any, limit: int, defs: Dict, depth: int = 0) -> Any:
+    """Keep what the model needs to call correctly: types, enums, required, short descriptions."""
+    if not isinstance(schema, dict):
+        return schema
+    if "$ref" in schema:
+        target = defs.get(str(schema["$ref"]).rsplit("/", 1)[-1])
+        return _slim(target, limit, defs, depth + 1) if target and depth < 6 else {"type": "object"}
+    for key in ("anyOf", "oneOf"):  # Optional[X] is written as anyOf [X, null]
+        options = [o for o in schema.get(key) or [] if o.get("type") != "null"]
+        if len(options) == 1:
+            merged = {**{k: v for k, v in schema.items() if k not in (key, "default")}, **options[0]}
+            return _slim({**merged, "description": schema.get("description") or options[0].get("description")}, limit, defs, depth)
+    out: Dict[str, Any] = {k: schema[k] for k in ("type", "enum", "format", "const") if k in schema}
+    if schema.get("description"):
+        out["description"] = _short(schema["description"], limit)
+    for key in ("anyOf", "oneOf", "allOf"):
+        if schema.get(key):
+            out[key] = [_slim(o, limit, defs, depth + 1) for o in schema[key]]
+    if "items" in schema:
+        out["items"] = _slim(schema["items"], 40, defs, depth + 1)
+    if isinstance(schema.get("properties"), dict):
+        required = [r for r in schema.get("required") or [] if r in schema["properties"]]
+        optional = [k for k in schema["properties"] if k not in required]
+        keep = required + optional[:MAX_OPTIONAL]
+        out["properties"] = {k: _slim(schema["properties"][k], (120 if k in required else 60) if depth == 0 else 40, defs, depth + 1) for k in keep}
+        if required:
+            out["required"] = required
+        if optional[MAX_OPTIONAL:]:
+            more = "Also accepts: " + ", ".join(optional[MAX_OPTIONAL:][:25])
+            out["description"] = f"{out['description']} {more}" if out.get("description") else more
+    return out
+
+
+class SlimTool(AgentTool):
+    """The same tool with a shorter description of itself."""
+
+    def __init__(self, tool: AgentTool):
+        super().__init__()
+        self._tool = tool
+        self.mcp_tool = getattr(tool, "mcp_tool", None)
+        spec = tool.tool_spec
+        schema = spec["inputSchema"]["json"] if "json" in spec["inputSchema"] else spec["inputSchema"]
+        slim = _slim(schema, 140, {**(schema.get("$defs") or {}), **(schema.get("definitions") or {})})
+        slim.setdefault("type", "object")
+        slim.setdefault("properties", {})
+        self.params = set(schema.get("properties") or {})
+        self._spec = {"name": spec["name"], "description": _short(spec.get("description"), 200), "inputSchema": {"json": slim}}
+        self.tokens = len(json.dumps(self._spec)) // 4
+        self.search_text = str(spec.get("description") or "")[:300]
+
+    @property
+    def tool_name(self) -> str:
+        return self._tool.tool_name
+
+    @property
+    def tool_spec(self):
+        return self._spec
+
+    @property
+    def tool_type(self) -> str:
+        return self._tool.tool_type
+
+    async def stream(self, tool_use, invocation_state, **kwargs):
+        async for event in self._tool.stream(tool_use, invocation_state, **kwargs):
+            yield event
+
+
+# ── tool results ────────────────────────────────────────────────────────────
+
+_TAGS = re.compile(r"<(script|style|head)\b.*?</\1>|<[^>]{1,2000}>", re.S | re.I)
+_BLOB = re.compile(r"[A-Za-z0-9+/_=-]{200,}")
+_LONG_QUERY = re.compile(r"(https?://[^\s\"'<>?]{1,200})\?[^\s\"'<>]{80,}")
+
+
+def clean_text(text: str) -> str:
+    if "<" in text and re.search(r"</?(html|body|div|p|br|table|span|a)\b", text, re.I):
+        text = _TAGS.sub(" ", text)
+        text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'")
+    text = _LONG_QUERY.sub(r"\1", text)  # tracking parameters
+    text = _BLOB.sub("[data omitted]", text)
+    return re.sub(r"[ \t\r\f\v\u200b-\u200f\u034f\u00ad]+", " ", re.sub(r"\s*\n\s*\n\s*", "\n", text)).strip()
+
+
+def _prune(value: Any, limit: int, items: int) -> Any:
+    if isinstance(value, dict):
+        kept = {k: _prune(v, limit, items) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v not in (None, "", [], {}, "[data omitted]")}
+    if isinstance(value, list):
+        out = [_prune(v, limit, items) for v in value[:items]]
+        return out + [f"({len(value) - items} more not shown)"] if len(value) > items else out
+    if isinstance(value, str):
+        text = clean_text(value)
+        return text if len(text) <= limit else text[:limit] + "…(cut)"
+    return value
+
+
+def compact_text(text: str, limit: int = RESULT_CHARS) -> str:
+    """Drop empty fields, markup and encoded data; shorten the longest texts first, then long lists."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        text = clean_text(text)
+        return text if len(text) <= limit else text[:limit] + "…(cut)"
+    if not isinstance(data, (dict, list)):
+        return text
+    for chars, items in ((4000, 50), (1500, 50), (600, 50), (250, 50), (120, 50), (120, 25), (80, 15), (80, 5)):
+        out = json.dumps(_prune(data, chars, items), ensure_ascii=False, separators=(",", ":"), default=str)
+        if len(out) <= limit:
+            return out
+    return out[:limit] + "…(cut)"
+
+
+def compact_result(result: Dict) -> Dict:
+    content = [{"text": compact_text(b["text"])} if isinstance(b, dict) and "text" in b
+               else {"text": compact_text(json.dumps(b["json"], default=str))} if isinstance(b, dict) and "json" in b
+               else b for b in result.get("content") or []]
+    return {"toolUseId": result.get("toolUseId"), "status": result.get("status", "success"), "content": content}
+
+
+# ── history ─────────────────────────────────────────────────────────────────
+
+def trim_history(messages: List[Dict]):
+    """Earlier turns' tool results were already answered: keep only their beginning (with the ids)."""
+    for m in messages:
+        for block in m.get("content") or []:
+            result = block.get("toolResult") if isinstance(block, dict) else None
+            for part in (result or {}).get("content") or []:
+                if isinstance(part, dict) and len(part.get("text") or "") > OLD_RESULT_CHARS:
+                    part["text"] = part["text"][:OLD_RESULT_CHARS] + "…(older result, cut)"
+
+
+# ── email text for ranking ──────────────────────────────────────────────────
+
+_QUOTED = re.compile(r"\n\s*(On .{5,120} wrote:|-{2,} ?(Original|Forwarded) message ?-{2,}|From: .{3,120}\n(Sent|Date): |_{10,}).*", re.S | re.I)
+_FOOTER = re.compile(r"(unsubscribe|view (this email )?in (your )?browser|privacy policy|©|all rights reserved|sent from my \w+).*", re.S | re.I)
+
+
+def essential_text(text: str, limit: int) -> str:
+    """The new part of an email: no quoted replies, footers, links or markup."""
+    text = clean_text(_QUOTED.sub("", text or ""))
+    footer = _FOOTER.search(text, min(len(text), 200))
+    if footer:
+        text = text[:footer.start()]
+    text = " ".join(re.sub(r"https?://\S+", "", text).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"

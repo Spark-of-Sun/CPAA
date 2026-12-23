@@ -38,7 +38,7 @@ export default function DocumentationPage() {
               <p className="text-xs font-bold text-foreground uppercase tracking-wider mb-2">Core Guides</p>
               <ul className="space-y-1.5 text-xs">
                 <li><a href="#composio" className="text-muted-foreground hover:text-foreground">Composio Connectors</a></li>
-                <li><a href="#webhooks" className="text-muted-foreground hover:text-foreground">Gmail Pub/Sub Radar</a></li>
+                <li><a href="#webhooks" className="text-muted-foreground hover:text-foreground">Email Alerts</a></li>
                 <li><a href="#memory-engine" className="text-muted-foreground hover:text-foreground">Hybrid Memory Engine</a></li>
                 <li><a href="#rate-limits" className="text-muted-foreground hover:text-foreground">Rate Limiting & SLA</a></li>
               </ul>
@@ -103,7 +103,7 @@ export default function DocumentationPage() {
                     <span>Authorize Composio Workspace Tools</span>
                   </div>
                   <p className="text-xs text-muted-foreground pl-8">
-                    Grant 1-click OAuth access to Gmail, Google Calendar, and Docs. Tokens are encrypted using AES-256 via AWS KMS.
+                    Grant 1-click OAuth access to Gmail, Google Calendar, and Docs. Access tokens are held by Composio, not by CPAA.
                   </p>
                 </div>
 
@@ -113,7 +113,7 @@ export default function DocumentationPage() {
                     <span>Start Chatting on WhatsApp</span>
                   </div>
                   <p className="text-xs text-muted-foreground pl-8">
-                    Text: <code>"What are my meetings today?"</code> or <code>"Summarize urgent emails"</code>. Average response time is 2.1 seconds.
+                    Text: <code>"What are my meetings today?"</code> or <code>"Summarize urgent emails"</code>.
                   </p>
                 </div>
               </div>
@@ -123,7 +123,7 @@ export default function DocumentationPage() {
             <section id="architecture" className="space-y-4 pt-4 border-t border-border">
               <h2 className="text-2xl font-bold tracking-tight">2. The 6-Layer Architecture</h2>
               <p className="text-sm text-muted-foreground leading-relaxed">
-                CPAA is structured into six independent layers to ensure high availability (99.87%), rapid iteration, and strict user isolation:
+                CPAA is structured into six layers, so each part can change without breaking the others:
               </p>
 
               <div className="p-5 rounded-2xl bg-muted/60 dark:bg-zinc-950 border border-border dark:border-zinc-800 font-mono text-xs text-foreground dark:text-zinc-300 space-y-2 overflow-x-auto shadow-inner">
@@ -131,7 +131,7 @@ export default function DocumentationPage() {
                 <p>[User on WhatsApp] ──&gt; (Meta Cloud API Webhook)</p>
                 <p>                     │</p>
                 <p>                     ▼</p>
-                <p>[Layer 1: Gateway]    ──&gt; Nginx (TLS 1.3, Rate Limit: 100 req/min/user)</p>
+                <p>[Layer 1: Gateway]    ──&gt; Nginx + FastAPI (HTTPS, Rate Limit: 100 req/min/user)</p>
                 <p>                     │</p>
                 <p>                     ▼</p>
                 <p>[Layer 2: App Engine] ──&gt; FastAPI (Agent Manager, Sliding Context Window)</p>
@@ -144,7 +144,7 @@ export default function DocumentationPage() {
                 <p>                     │</p>
                 <p>                     ▼</p>
                 <p>[Layer 5: Memory]     ──&gt; Redis (Sliding window) + PostgreSQL (Durable records)</p>
-                <p>[Layer 6: Security]   ──&gt; AES-256 AWS KMS (Zero-Retention Prompt Cache)</p>
+                <p>[Layer 6: Security]   ──&gt; Signed webhooks, approvals, activity log</p>
               </div>
             </section>
 
@@ -166,7 +166,7 @@ async def query_cpaa_agent(user_id: str, prompt: str):
         "channel": "whatsapp"
     }
     
-    # Resolves calendar conflicts and drafts emails with 97% task accuracy
+    # Checks calendars for clashes and prepares emails for approval
     async with httpx.AsyncClient() as client:
         response = await client.post(
             "https://api.cpaa.ai/v1/agent/chat",

@@ -41,14 +41,14 @@ export default function TermsPage() {
           <section className="space-y-2">
             <h2 className="text-base font-bold text-foreground">4. Third-Party Integrations & OAuth Tokens</h2>
             <p className="text-muted-foreground">
-              When connecting workspace accounts, you grant CPAA authorization to read and act within the scopes requested. Tokens are encrypted using AES-256 via AWS Key Management Service (KMS). You may revoke these permissions at any time via the integrations dashboard.
+              When connecting workspace accounts, you grant CPAA authorization to read and act within the scopes requested. Access tokens are held by Composio, our integration provider; CPAA stores only a connection ID. You may revoke these permissions at any time via the integrations dashboard.
             </p>
           </section>
 
           <section className="space-y-2">
             <h2 className="text-base font-bold text-foreground">5. Intellectual Property & Attribution</h2>
             <p className="text-muted-foreground">
-              CPAA and its multi-agent orchestration architecture are engineered and maintained by the CPAA Engineering Team (Ganpati Kumar Sah, Gulam Moinuddin, Jahnavi GS, and Dhanya J). All rights reserved.
+              CPAA is engineered and maintained by the CPAA Engineering Team (Ganpati Kumar Sah, Gulam Moinuddin, Jahnavi GS, and Dhanya J). All rights reserved.
             </p>
           </section>
         </div>

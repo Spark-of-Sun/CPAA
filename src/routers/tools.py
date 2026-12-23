@@ -1,9 +1,11 @@
 """Tool connection routes - Composio integration"""
+import os
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from src.services.composio_service import composio_service
 from src.services.agent_manager import agent_manager
 from src.routers.auth import get_current_user_dep
+from src.services import audit
 
 router = APIRouter()
 
@@ -38,7 +40,9 @@ async def connect_tool(
 ):
     """Initiate connection to a toolkit"""
     user_id = user.get("sub")
-    callback_url = str(request.url_for("tool_callback"))
+    # Behind nginx the backend sees /tools/..., but browsers must come back through /api
+    frontend = os.getenv("FRONTEND_URL", "").rstrip("/")
+    callback_url = f"{frontend}/api/tools/callback" if frontend.startswith("https") else str(request.url_for("tool_callback"))
     
     result = await composio_service.initiate_connection(
         user_id=user_id,
@@ -47,7 +51,9 @@ async def connect_tool(
     )
     
     if "error" in result:
+        await audit.record(user_id, "tool.connect", toolkit, "failed")
         raise HTTPException(status_code=400, detail=result["error"])
+    await audit.record(user_id, "tool.connect", toolkit)
     
     return result
 
@@ -85,6 +91,8 @@ async def disconnect_tool(toolkit: str, user: dict = Depends(get_current_user_de
     success = await composio_service.disconnect(user_id, toolkit)
     if not success:
         raise HTTPException(status_code=404, detail="Connection not found")
+    await agent_manager.reset_user_client(user_id)
+    await audit.record(user_id, "tool.disconnect", toolkit)
     return {"status": "disconnected", "toolkit": toolkit}
 
 
@@ -97,82 +105,68 @@ async def get_tool_status(toolkit: str, user: dict = Depends(get_current_user_de
 
 
 @router.post("/refresh-configs")
-async def refresh_auth_configs():
+async def refresh_auth_configs(user: dict = Depends(get_current_user_dep)):
     """Refresh auth configs cache"""
     configs = await composio_service.refresh_cache()
     return {"status": "refreshed", "count": len(configs)}
 
 
 @router.post("/reset-mcp")
-async def reset_mcp_config():
-    """Reset MCP config - creates a new one"""
-    await agent_manager.reset_mcp_config()
-    return {"status": "reset", "mcp_config_id": getattr(agent_manager, "_mcp_config_id", None)}
+async def reset_mcp_config(user: dict = Depends(get_current_user_dep)):
+    """Reconnect the current user's agent to their tools"""
+    await agent_manager.reset_user_client(user["sub"], drop_url=True)
+    return {"status": "reset"}
 
 
 @router.post("/clear-sessions")
-async def clear_all_sessions():
-    """Clear all agent sessions (fixes corrupted sessions)"""
-    await agent_manager.clear_all_sessions()
+async def clear_my_sessions(user: dict = Depends(get_current_user_dep)):
+    """Clear the current user's conversation (fixes a corrupted session)"""
+    await agent_manager.clear_session(user["sub"])
     return {"status": "cleared"}
 
 
 
-# ============ Triggers ============
+# ============ Triggers (legacy Gmail endpoints, now backed by /triggers) ============
+
+def _trigger_http_error(e):
+    from src.services.triggers.settings import SettingsError
+    if isinstance(e, SettingsError):
+        return HTTPException(status_code=e.status, detail=str(e))
+    return HTTPException(status_code=500, detail="Failed to set up trigger")
+
 
 @router.post("/triggers/gmail")
 async def setup_gmail_trigger(user: dict = Depends(get_current_user_dep)):
-    """Setup Gmail trigger for new email notifications"""
+    """Turn on Gmail triggers (needs the priority survey; see POST /triggers/survey)."""
     from src.services.trigger_service import trigger_service
-    
-    user_id = user.get("sub")
-    trigger_id = await trigger_service.setup_gmail_trigger(user_id)
-    
-    if not trigger_id:
-        raise HTTPException(status_code=500, detail="Failed to setup trigger")
-    
-    return {"status": "active", "trigger_id": trigger_id}
+    try:
+        res = await trigger_service.enable_toolkit(user.get("sub"), "gmail")
+    except Exception as e:
+        raise _trigger_http_error(e)
+    return {"status": "active", "trigger_id": (res["trigger_ids"] or [None])[0]}
 
 
 @router.get("/triggers/emails")
 async def get_queued_emails(user: dict = Depends(get_current_user_dep)):
-    """Get queued email notifications"""
-    from src.services.trigger_service import trigger_service
-    from src.services.redis_client import redis_client
-    
-    user_id = user.get("sub")
-    
-    # Check if trigger is set up
-    trigger_id = await redis_client.get(f"user_trigger:{user_id}")
-    if not trigger_id:
-        raise HTTPException(status_code=404, detail="Trigger not configured")
-    
-    emails = await trigger_service.get_queued_emails(user_id)
-    summary = await trigger_service.get_email_summary(user_id)
-    
-    return {"count": len(emails), "summary": summary, "emails": emails, "trigger_id": trigger_id}
+    """Recent emails received through the Gmail trigger."""
+    from src.services.triggers import store
+    emails = await store.recent(user.get("sub"), toolkits=["gmail"], limit=20)
+    summary = "\n".join(f"{i+1}. {e['title']} — {e['actor']}" for i, e in enumerate(emails[:5])) or "No new emails."
+    return {"count": len(emails), "summary": summary, "emails": emails}
 
 
 @router.delete("/triggers/emails")
 async def clear_email_queue(user: dict = Depends(get_current_user_dep)):
-    """Clear email queue"""
-    from src.services.trigger_service import trigger_service
-    
-    user_id = user.get("sub")
-    await trigger_service.clear_email_queue(user_id)
-    
+    """Forget stored Gmail trigger items."""
+    from src.services.triggers import store
+    await store.clear_toolkit(user.get("sub"), "gmail")
     return {"status": "cleared"}
 
 
 @router.get("/triggers/status")
 async def get_trigger_status(user: dict = Depends(get_current_user_dep)):
-    """Check if Gmail trigger is configured"""
-    from src.services.redis_client import redis_client
-    
-    user_id = user.get("sub")
-    trigger_id = await redis_client.get(f"user_trigger:{user_id}")
-    
-    return {
-        "configured": trigger_id is not None,
-        "trigger_id": trigger_id
-    }
+    """Whether Gmail triggers are on."""
+    from src.services.triggers import settings as tsettings
+    _, cfg = await tsettings.load(user.get("sub"))
+    gm = (cfg.get("toolkits") or {}).get("gmail") or {}
+    return {"configured": bool(gm.get("enabled")), "trigger_id": (gm.get("trigger_ids") or [None])[0]}

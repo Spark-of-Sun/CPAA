@@ -81,6 +81,7 @@ pillow==11.3.0
 pluggy==1.6.0
 portalocker==3.2.0
 posthog==7.0.1
+prometheus_client==0.27.0
 prompt_toolkit==3.0.52
 propcache==0.4.1
 proto-plus==1.28.2

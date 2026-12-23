@@ -20,6 +20,7 @@ export const api = {
 
   // Linking
   getLinkingStatus: () => fetchAPI('/linking/status'),
+  generateLinkCode: () => fetchAPI('/linking/generate-code', { method: 'POST' }),
   sendOTP: (phone: string) => fetchAPI('/linking/send-otp', { method: 'POST', body: JSON.stringify({ phone_number: phone }) }),
   verifyOTP: (phone: string, code: string) => fetchAPI('/linking/verify-otp', { method: 'POST', body: JSON.stringify({ phone_number: phone, code }) }),
   unlinkWhatsApp: () => fetchAPI('/linking/unlink', { method: 'DELETE' }),
@@ -37,6 +38,37 @@ export const api = {
   getQueuedEmails: () => fetchAPI('/tools/triggers/emails'),
   setupGmailTrigger: () => fetchAPI('/tools/triggers/gmail', { method: 'POST' }),
   clearEmailQueue: () => fetchAPI('/tools/triggers/emails', { method: 'DELETE' }),
+  getTriggerSurvey: () => fetchAPI('/triggers/survey'),
+  submitTriggerSurvey: (answers: Record<string, string>, toolkits: Record<string, string>) =>
+    fetchAPI('/triggers/survey', { method: 'POST', body: JSON.stringify({ answers, toolkits }) }),
+  getTriggerSettings: () => fetchAPI('/triggers/settings'),
+  updateTriggerSettings: (patch: Partial<TriggerSettings>) =>
+    fetchAPI('/triggers/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  enableTriggers: (toolkit: string, toolkitAnswer?: string) =>
+    fetchAPI(`/triggers/toolkits/${toolkit}/enable`, { method: 'POST', body: JSON.stringify({ toolkit_answer: toolkitAnswer ?? null }) }),
+  disableTriggers: (toolkit: string) => fetchAPI(`/triggers/toolkits/${toolkit}/disable`, { method: 'POST' }),
+  getTriggerActivity: () => fetchAPI('/triggers/recent'),
+
+  // Tasks
+  getTasks: (status: TaskStatus | 'all' = 'open') => fetchAPI(`/tasks?status=${status}`),
+  createTask: (task: TaskInput) => fetchAPI('/tasks', { method: 'POST', body: JSON.stringify(task) }),
+  updateTask: (id: string, changes: Partial<TaskInput> & { status?: TaskStatus }) =>
+    fetchAPI(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(changes) }),
+  deleteTask: (id: string) => fetchAPI(`/tasks/${id}`, { method: 'DELETE' }),
+
+  // Knowledge base
+  getNotes: () => fetchAPI('/knowledge'),
+  searchKnowledge: (q: string) => fetchAPI(`/knowledge/search?q=${encodeURIComponent(q)}`),
+  addNote: (note: { space: NoteSpace; title: string; text: string }) => fetchAPI('/knowledge', { method: 'POST', body: JSON.stringify(note) }),
+  deleteNote: (id: string) => fetchAPI(`/knowledge/${id}`, { method: 'DELETE' }),
+
+  // Chat history
+  getConversations: (beforeId?: number) => fetchAPI(`/users/me/conversations?limit=50${beforeId ? `&before_id=${beforeId}` : ''}`),
+  deleteConversations: () => fetchAPI('/users/me/conversations', { method: 'DELETE' }),
+
+  // Activity and health
+  getAuditLog: (beforeId?: number) => fetchAPI(`/users/me/audit?limit=50${beforeId ? `&before_id=${beforeId}` : ''}`),
+  getHealth: () => fetchAPI('/health/details'),
 
   // User
   getProfile: () => fetchAPI('/users/me'),
@@ -49,7 +81,7 @@ export const api = {
   deleteMemory: (id: string) => fetchAPI(`/users/me/memories/${id}`, { method: 'DELETE' }),
   clearMemories: () => fetchAPI('/users/me/memories', { method: 'DELETE' }),
 
-  // Admin
+  // Conversation
   clearSessions: () => fetchAPI('/tools/clear-sessions', { method: 'POST' }),
 };
 
@@ -58,3 +90,38 @@ export type LinkingStatus = { linked: boolean; phone_number?: string; linked_at?
 export type Tool = { toolkit: string; status: string };
 export type AvailableTool = { name: string; label: string; icon: string; logo?: string };
 export type Memory = { id: string; memory?: string; text?: string; created_at?: string };
+
+export type TaskStatus = 'open' | 'done' | 'dismissed';
+export type TaskPriority = 'low' | 'medium' | 'high';
+export type TaskInput = { title: string; due?: string; priority?: TaskPriority; details?: string };
+export type Task = {
+  id: string; title: string; details: string | null; assignee: string | null;
+  priority: TaskPriority; status: TaskStatus;
+  due_at: string | null; due_has_time: boolean; remind_at: string | null;
+  source: string; source_url: string | null; created_at: string; completed_at: string | null;
+};
+export type NoteSpace = 'company' | 'project';
+export type Note = { id: string; space: NoteSpace; title: string; text: string; created_at: string };
+export type KnowledgeHit = { space: NoteSpace | 'activity'; title: string; text: string; date: string; actor?: string; app?: string; url?: string };
+export type ChatMessage = { id: number; role: 'user' | 'assistant'; content: string; created_at: string };
+export type AuditEntry = { id: number; action: string; target: string | null; outcome: string; created_at: string };
+export type Health = { status: 'ok' | 'degraded'; components: Record<'api' | 'database' | 'redis', 'up' | 'down'> };
+
+export type TriggerChoice = 'ignore' | 'low' | 'medium' | 'high';
+export type TriggerException = { value: string; priority: TriggerChoice; toolkit?: string | null };
+export type TriggerSettings = {
+  survey: { answers: Record<string, TriggerChoice>; toolkits: Record<string, TriggerChoice>; completed_at: string | null };
+  exceptions: { emails: TriggerException[]; phrases: TriggerException[] };
+  rules_text: string;
+  toolkits: Record<string, { enabled: boolean; trigger_ids: string[] }>;
+  summary_time: string;
+  timezone: string;
+  quiet_hours: { start: string; end: string }[];
+  storage: { item: { count: number; minutes: number }; chat: { count: number; minutes: number } };
+  batch: { size: number; minutes: number };
+  slack_channels: string[];
+};
+export type TriggerItem = {
+  id: string; toolkit: string; trigger: string; ts: number; actor: string; title: string; text: string; url: string;
+  priority?: 'insignificant' | 'low' | 'medium' | 'high'; reason?: string;
+};

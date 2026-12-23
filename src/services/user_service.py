@@ -1,129 +1,93 @@
-"""User management service"""
+"""User profiles, preferences and agent sessions (PostgreSQL)."""
 from datetime import datetime
-from typing import Optional, List, Dict
-from src.services.redis_client import redis_client
+from typing import Dict, List, Optional
+
+from sqlalchemy import delete, select
+
+from src.database import async_session
+from src.models.db_models import AgentSession, ToolConnection, User
+
+
+def session_id_for(user_id: str) -> str:
+    """Must match AgentManager's session naming: one running conversation per user."""
+    return f"user-{user_id.replace('|', '_').replace(':', '_')}"
 
 
 class UserService:
-    """Service for managing user profiles and sessions"""
-    
     async def get_user(self, user_id: str) -> Optional[Dict]:
-        """Get user profile"""
-        return await redis_client.get(f"user:{user_id}")
-    
-    async def create_user(
-        self,
-        user_id: str,
-        phone_number: str,
-        name: Optional[str] = None
-    ) -> Dict:
-        """Create a new user profile"""
-        profile = {
-            "user_id": user_id,
-            "phone_number": phone_number,
-            "name": name,
-            "created_at": datetime.utcnow().isoformat(),
-            "updated_at": datetime.utcnow().isoformat(),
-            "preferences": {},
-            "connected_tools": []
+        async with async_session() as s:
+            u = await s.get(User, user_id)
+            if not u:
+                return None
+            tools = (await s.execute(select(ToolConnection.toolkit).where(
+                ToolConnection.user_id == user_id, ToolConnection.status == "active"))).scalars().all()
+        return {
+            "user_id": u.id,
+            "phone_number": u.whatsapp_number or "",
+            "name": u.name,
+            "email": u.email,
+            "picture": u.picture,
+            "preferences": u.preferences or {},
+            "connected_tools": sorted(set(tools)),
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+            "updated_at": u.updated_at.isoformat() if u.updated_at else None,
         }
-        
-        await redis_client.set(f"user:{user_id}", profile, ttl=None)
-        return profile
-    
-    async def update_user(self, user_id: str, updates: Dict) -> Optional[Dict]:
-        """Update user profile"""
-        profile = await self.get_user(user_id)
-        if not profile:
-            return None
-        
-        profile.update(updates)
-        profile["updated_at"] = datetime.utcnow().isoformat()
-        
-        await redis_client.set(f"user:{user_id}", profile, ttl=None)
-        return profile
-    
+
+    async def ensure_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None) -> Dict:
+        async with async_session() as s:
+            if not await s.get(User, user_id):
+                s.add(User(id=user_id, name=name, email=email, preferences={}))
+                await s.commit()
+        return await self.get_user(user_id)
+
     async def update_preferences(self, user_id: str, preferences: Dict) -> Dict:
-        """Update user preferences"""
-        profile = await self.get_user(user_id)
-        if not profile:
-            profile = await self.create_user(user_id, "", None)
-        
-        current_prefs = profile.get("preferences", {})
-        current_prefs.update(preferences)
-        profile["preferences"] = current_prefs
-        profile["updated_at"] = datetime.utcnow().isoformat()
-        
-        await redis_client.set(f"user:{user_id}", profile, ttl=None)
-        return current_prefs
-    
-    async def get_user_connections(self, user_id: str) -> List[Dict]:
-        """Get user's tool connections"""
-        connections = await redis_client.hgetall(f"connections:{user_id}")
-        return list(connections.values()) if connections else []
-    
-    async def add_connection(self, user_id: str, toolkit: str, connection_data: Dict):
-        """Add a tool connection for user"""
-        await redis_client.hset(f"connections:{user_id}", toolkit, connection_data)
-        
-        # Update user profile
-        profile = await self.get_user(user_id)
-        if profile:
-            tools = profile.get("connected_tools", [])
-            if toolkit not in tools:
-                tools.append(toolkit)
-                profile["connected_tools"] = tools
-                await redis_client.set(f"user:{user_id}", profile, ttl=None)
-    
-    async def remove_connection(self, user_id: str, toolkit: str) -> bool:
-        """Remove a tool connection"""
-        # Remove from connections hash
-        connections = await redis_client.hgetall(f"connections:{user_id}")
-        if toolkit in connections:
-            # Redis hset doesn't have hdel in our wrapper, so rebuild
-            del connections[toolkit]
-            await redis_client.delete(f"connections:{user_id}")
-            for k, v in connections.items():
-                await redis_client.hset(f"connections:{user_id}", k, v)
-        
-        # Update user profile
-        profile = await self.get_user(user_id)
-        if profile:
-            tools = profile.get("connected_tools", [])
-            if toolkit in tools:
-                tools.remove(toolkit)
-                profile["connected_tools"] = tools
-                await redis_client.set(f"user:{user_id}", profile, ttl=None)
-        
-        return True
-    
+        await self.ensure_user(user_id)
+        async with async_session() as s:
+            u = await s.get(User, user_id)
+            u.preferences = {**(u.preferences or {}), **preferences}  # new dict, so SQLAlchemy sees the change
+            await s.commit()
+            return u.preferences
+
+    async def record_activity(self, user_id: str) -> Optional[str]:
+        """Count one chat message and return the user's name. Best effort: never blocks a reply."""
+        try:
+            sid, now = session_id_for(user_id), datetime.utcnow()
+            async with async_session() as s:
+                u = await s.get(User, user_id)
+                if not u:
+                    return None
+                name = u.name
+                u.last_active_at = now
+                row = await s.get(AgentSession, sid)
+                if row:
+                    row.message_count = (row.message_count or 0) + 1
+                    row.last_activity_at = now
+                else:
+                    s.add(AgentSession(id=sid, user_id=user_id, session_type="whatsapp", message_count=1,
+                                       created_at=now, last_activity_at=now))
+                await s.commit()
+            return name
+        except Exception as e:
+            print(f"⚠️ Session activity not recorded: {type(e).__name__}")
+            return None
+
     async def get_user_sessions(self, user_id: str) -> List[Dict]:
-        """Get user's agent sessions"""
-        sessions = await redis_client.get(f"sessions:{user_id}")
-        return sessions if sessions else []
-    
-    async def add_session(self, user_id: str, session_id: str, session_data: Dict):
-        """Add an agent session"""
-        sessions = await self.get_user_sessions(user_id)
-        sessions.append({
-            "session_id": session_id,
-            **session_data,
-            "created_at": datetime.utcnow().isoformat()
-        })
-        await redis_client.set(f"sessions:{user_id}", sessions)
-    
+        async with async_session() as s:
+            rows = (await s.execute(select(AgentSession).where(AgentSession.user_id == user_id))).scalars().all()
+        return [{
+            "session_id": r.id,
+            "session_type": r.session_type,
+            "message_count": r.message_count or 0,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "last_activity_at": r.last_activity_at.isoformat() if r.last_activity_at else None,
+        } for r in rows]
+
     async def delete_session(self, user_id: str, session_id: str) -> bool:
-        """Delete an agent session"""
-        sessions = await self.get_user_sessions(user_id)
-        original_len = len(sessions)
-        sessions = [s for s in sessions if s.get("session_id") != session_id]
-        
-        if len(sessions) < original_len:
-            await redis_client.set(f"sessions:{user_id}", sessions)
-            # Also delete the actual session data
-            await redis_client.delete(f"agent_session:{session_id}")
-            return True
-        return False
+        async with async_session() as s:
+            res = await s.execute(delete(AgentSession).where(
+                AgentSession.id == session_id, AgentSession.user_id == user_id))
+            await s.commit()
+        return res.rowcount > 0
 
 
 user_service = UserService()

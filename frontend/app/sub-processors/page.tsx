@@ -7,7 +7,7 @@ export default function SubProcessorsPage() {
   const subProcessors = [
     {
       name: "Amazon Web Services (AWS)",
-      role: "Cloud Compute, Bedrock Reasoning, AWS KMS Key Encryption",
+      role: "Cloud Compute and Bedrock Reasoning",
       location: "United States / India Region",
       dpa: "Compliant (AWS Enterprise DPA)"
     },
@@ -83,7 +83,7 @@ export default function SubProcessorsPage() {
             <ShieldCheck className="size-4 text-primary" /> Sub-processor Notification Policy
           </span>
           <p>
-            CPAA maintains rigorous diligence over all sub-processors. We evaluate each provider&apos;s data security safeguards, SOC 2 alignment, and encryption standards before onboarding.
+            These providers process data so that CPAA can work. Check each provider&apos;s own site for its security and compliance details.
           </p>
         </div>
       </main>

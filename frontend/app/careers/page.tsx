@@ -26,7 +26,7 @@ export default function CareersPage() {
       dept: "DevOps & Trust",
       location: "Remote",
       type: "Full-Time",
-      desc: "Maintain 99.87% SLA, automate AWS KMS key rotations, and harden API gateway rate limits."
+      desc: "Keep the service reliable, improve monitoring, and harden API rate limits."
     },
     {
       title: "Developer Relations & Solutions Architect",

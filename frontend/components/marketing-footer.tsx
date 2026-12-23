@@ -21,7 +21,7 @@ export function MarketingFooter() {
             <div className="flex items-center gap-2 pt-1">
               <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
                 <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                <span>99.87% Tested Uptime</span>
+                <span>Live Status Page</span>
               </div>
             </div>
             <div className="pt-2">
@@ -144,7 +144,7 @@ export function MarketingFooter() {
             <div className="hidden sm:flex items-center gap-3">
               <span>OAuth 2.0 Token Isolation</span>
               <span>•</span>
-              <span>AES-256 AWS KMS</span>
+              <span>Approval before sending</span>
               <span>•</span>
               <span>Meta WhatsApp Cloud API</span>
             </div>
