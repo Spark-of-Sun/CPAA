@@ -126,7 +126,7 @@ Composio need no changes.
 - [ ] `hi` on WhatsApp gets an answer
 - [ ] An email to yourself asks for confirmation and arrives
 - [ ] A test email appears on the Triggers page
-- [ ] `docker compose logs backend | grep -E "❌|⚠️"` shows nothing serious
+- [ ] `docker compose logs backend | grep -E "ERROR|WARNING"` shows nothing serious
 
 ## 6. Going back
 

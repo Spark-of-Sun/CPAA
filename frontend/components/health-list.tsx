@@ -38,22 +38,22 @@ export function HealthList() {
   }, [])
 
   return (
-    <div className="divide-y divide-border/60 text-xs" aria-live="polite">
+    <div className="divide-y text-sm" aria-live="polite">
       {PARTS.map(({ key, label }) => {
         const state = failed ? "down" : health?.components[key]
         return (
-          <div key={key} className="flex items-center justify-between py-2.5">
+          <div key={key} className="flex items-center justify-between py-3">
             <span className="text-foreground">{label}</span>
             <span
               className={`flex items-center gap-1.5 font-medium ${
                 state === "up"
-                  ? "text-emerald-600 dark:text-emerald-400"
+                  ? "text-success-foreground"
                   : state === "down"
-                    ? "text-red-600 dark:text-red-400"
+                    ? "text-danger-foreground"
                     : "text-muted-foreground"
               }`}
             >
-              <span className="size-1.5 rounded-full bg-current" />
+              {state !== undefined && <span aria-hidden="true" className={`size-2 rounded-full bg-current ${state === "up" ? "animate-pulse" : ""}`} />}
               {state === "up" ? "Working" : state === "down" ? "Not reachable" : "Checking…"}
             </span>
           </div>

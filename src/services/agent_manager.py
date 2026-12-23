@@ -139,10 +139,10 @@ def _init_bedrock_model(model_id: Optional[str] = None):
             model_id=chosen_model_id,
             streaming=bedrock_streaming,
         )
-        print(f"✅ LLM Active: AWS Bedrock [{chosen_model_id}] (Region: {region}, Streaming: {bedrock_streaming})")
+        print(f"LLM Active: AWS Bedrock [{chosen_model_id}] (Region: {region}, Streaming: {bedrock_streaming})")
         return model
     except Exception as e:
-        print(f"⚠️ Bedrock initialization with [{chosen_model_id}] failed ({e}), falling back to default Nova Pro...")
+        print(f"WARNING: Bedrock initialization with [{chosen_model_id}] failed ({e}), falling back to default Nova Pro...")
         return BedrockModel(
             boto_session=session,
             boto_client_config=client_config,
@@ -171,10 +171,10 @@ def _init_google_model(model_id: Optional[str] = None):
     client_args = {"api_key": api_key} if api_key else None
     try:
         model = GeminiModel(model_id=chosen_model_id, client_args=client_args)
-        print(f"✅ LLM Active: Google Gemini [{chosen_model_id}]")
+        print(f"LLM Active: Google Gemini [{chosen_model_id}]")
         return model
     except Exception as e:
-        print(f"⚠️ Google Model load failed ({e}), falling back to {DEFAULT_GEMINI_MODEL_ID}")
+        print(f"WARNING: Google Model load failed ({e}), falling back to {DEFAULT_GEMINI_MODEL_ID}")
         return GeminiModel(model_id=DEFAULT_GEMINI_MODEL_ID, client_args=client_args)
 
 
@@ -202,10 +202,10 @@ def _init_claude_model(model_id: Optional[str] = None):
             max_tokens=4096,
             client_args=client_args,
         )
-        print(f"✅ LLM Active: Anthropic Claude [{chosen_model_id}]")
+        print(f"LLM Active: Anthropic Claude [{chosen_model_id}]")
         return model
     except Exception as e:
-        print(f"⚠️ Anthropic Model load failed ({e}), falling back to {DEFAULT_CLAUDE_MODEL_ID}")
+        print(f"WARNING: Anthropic Model load failed ({e}), falling back to {DEFAULT_CLAUDE_MODEL_ID}")
         return AnthropicModel(
             model_id=DEFAULT_CLAUDE_MODEL_ID,
             max_tokens=4096,
@@ -231,10 +231,10 @@ def _init_openai_model(model_id: Optional[str] = None):
     client_args = {"api_key": api_key} if api_key else None
     try:
         model = OpenAIModel(model_id=chosen_model_id, client_args=client_args)
-        print(f"✅ LLM Active: OpenAI [{chosen_model_id}]")
+        print(f"LLM Active: OpenAI [{chosen_model_id}]")
         return model
     except Exception as e:
-        print(f"⚠️ OpenAI Model load failed ({e}), falling back to {DEFAULT_OPENAI_MODEL_ID}")
+        print(f"WARNING: OpenAI Model load failed ({e}), falling back to {DEFAULT_OPENAI_MODEL_ID}")
         return OpenAIModel(model_id=DEFAULT_OPENAI_MODEL_ID, client_args=client_args)
 
 
@@ -312,7 +312,7 @@ PROMPT_PARTS = {
 
 
 MAX_FACTS = 6
-_SMALL_TALK = re.compile(r"^(hi+|hey+|hello|hii+|good (morning|afternoon|evening|night)|thanks?( you)?|thank u|ok(ay)?|cool|great|nice|yes|no|yep|nope|bye|👍|🙏)[\s!.?]*$", re.I)
+_SMALL_TALK = re.compile(r"^(hi+|hey+|hello|hii+|good (morning|afternoon|evening|night)|thanks?( you)?|thank u|ok(ay)?|cool|great|nice|yes|no|yep|nope|bye|\U0001F44D|\U0001F64F)[\s!.?]*$", re.I)
 
 
 def needs_facts(message: str) -> bool:
@@ -337,7 +337,10 @@ def _tool_trace_callback(**kwargs):
     if current_tool_use and current_tool_use.get("name"):
         tool_name = current_tool_use.get("name")
         tool_input = current_tool_use.get("input", {})
-        print(f"🔧 TOOL CALL: {tool_name} | args: {sorted(tool_input) if isinstance(tool_input, dict) else '...'}")
+        print(f"TOOL CALL: {tool_name} | args: {sorted(tool_input) if isinstance(tool_input, dict) else '...'}")
+
+CLIENT_IDLE = 30 * 60  # seconds before an unused tool connection is closed
+
 
 class AgentManager:
     """MCP agent with Composio tools - with caching for performance"""
@@ -349,13 +352,15 @@ class AgentManager:
         self._mcp_config_id: Optional[str] = None
         self._mcp_clients: Dict[str, MCPClient] = {}
         self._tools_cache: Dict[str, Dict[str, Any]] = {}
+        self._client_apps: Dict[str, str] = {}   # which connected apps each open client was made for
+        self._last_used: Dict[str, float] = {}
         # One agent run at a time per user (shared session files); different users run in parallel
         self._user_locks: Dict[str, asyncio.Lock] = {}
         self.model = MODEL
 
         if self.composio_api_key:
             self._composio_client = Composio(api_key=self.composio_api_key)
-            print("✅ Composio initialized")
+            print("Composio initialized")
 
     def refresh_model(self, provider: Optional[str] = None, model_id: Optional[str] = None):
         """Switch or reload the active LLM model."""
@@ -366,34 +371,41 @@ class AgentManager:
 
     # ─── MCP URL ────────────────────────────────────────────────────────────
 
-    async def _get_user_mcp_url(self, user_id: str) -> Tuple[str, dict]:
-        """Get MCP server URL and headers for user (cached 7 days)"""
-        cache_key = f"user_mcp_url:{user_id}"
+    async def _get_user_mcp_url(self, user_id: str) -> Tuple[Optional[str], dict]:
+        """URL and headers of the user's tool server, or (None, {}) if they haven't connected any app"""
+        connections = await composio_service.agent_connections(user_id)
+        if not connections:
+            return None, {}
+        cache_key, wanted = f"user_mcp_url:{user_id}", composio_service.fingerprint(connections)
         cached = await redis_client.get(cache_key)
-        if cached and isinstance(cached, dict):
-            return cached["url"], cached.get("headers", {})
+        if self._client_apps.get(user_id, wanted) != wanted:  # changed since, maybe through another server
+            await self.reset_user_client(user_id)
+        self._client_apps[user_id] = wanted
+        if isinstance(cached, dict) and cached.get("fingerprint") == wanted:
+            return cached["url"], cached["headers"]
 
         if not self._composio_client:
             raise Exception("Composio client not initialized. Check COMPOSIO_API_KEY.")
-
-        mcp_config_id = await composio_service.ensure_mcp_server()
-
-        instance = await asyncio.to_thread(self._composio_client.mcp.generate, user_id=user_id, mcp_config_id=mcp_config_id)
-        mcp_url = instance["url"]
-        mcp_headers = {"x-api-key": self.composio_api_key}
-
-        await redis_client.set(
-            cache_key,
-            {"url": mcp_url, "headers": mcp_headers},
-            ttl=USER_URL_CACHE_TTL
-        )
-        print(f"🔗 MCP session created for {user_id}")
-        return mcp_url, mcp_headers
+        server_id = await composio_service.ensure_user_mcp_server(user_id, connections)
+        instance = await asyncio.to_thread(self._composio_client.mcp.generate, user_id=user_id, mcp_config_id=server_id)
+        url, headers = instance["url"], {"x-api-key": self.composio_api_key}
+        await self.reset_user_client(user_id)  # the old connection doesn't know the new apps
+        self._client_apps[user_id] = wanted
+        await redis_client.set(cache_key, {"url": url, "headers": headers, "fingerprint": wanted}, ttl=USER_URL_CACHE_TTL)
+        return url, headers
 
     # ─── MCP Client ─────────────────────────────────────────────────────────
 
     def _get_or_create_mcp_client(self, user_id: str, mcp_url: str, mcp_headers: dict) -> MCPClient:
         """Get cached MCP client or create new one"""
+        old = self._mcp_clients.get(user_id)
+        if old and not getattr(old, "_is_session_active", lambda: True)():  # the server closed it
+            self._mcp_clients.pop(user_id, None)
+            self._tools_cache.pop(user_id, None)
+            try:
+                old.__exit__(None, None, None)
+            except Exception:
+                pass
         if user_id not in self._mcp_clients:
             client = MCPClient(
                 lambda url=mcp_url, h=mcp_headers: streamablehttp_client(
@@ -402,7 +414,7 @@ class AgentManager:
             )
             client.__enter__()
             self._mcp_clients[user_id] = client
-            print("🔌 Created MCP client for user")
+            print("Created MCP client for user")
         return self._mcp_clients[user_id]
 
     def _get_tool_index(self, user_id: str, mcp_client: MCPClient, apps: Set[str]) -> ToolIndex:
@@ -419,13 +431,13 @@ class AgentManager:
             if not page:
                 break
         index = ToolIndex([SlimTool(t) for t in tools], apps)
-        if apps:  # the shared server lists every enabled app; keep what this user has connected
+        if apps:  # nothing beyond what the user connected
             mine = {a.upper() for a in apps}
             kept = [t for n, t in index.tools.items() if index.app[n] in mine]
             if kept and len(kept) < len(tools):
                 index = ToolIndex(kept, apps)
         self._tools_cache[user_id] = {"index": index, "apps": apps, "timestamp": now}
-        print(f"🔧 Indexed {len(index.tools)} tools of {len(index.names)} app(s) (cached for 1hr)")
+        print(f"Indexed {len(index.tools)} tools of {len(index.names)} app(s) (cached for 1hr)")
         return index
 
     # ─── Session ────────────────────────────────────────────────────────────
@@ -463,14 +475,14 @@ class AgentManager:
                 session = _create_aws_boto_session()
                 s3_mgr = S3SessionManager(session_id=session_id, bucket=bucket, prefix=prefix, boto_session=session)
                 s3_mgr.delete_session(session_id)
-                print(f"🗑️ Cleared S3 session for {user_id}")
+                print(f"Cleared S3 session for {user_id}")
             except Exception as e:
-                print(f"⚠️ Failed to clear S3 session for {user_id}: {e}")
+                print(f"WARNING: Failed to clear S3 session for {user_id}: {e}")
 
         session_path = os.path.join(self.session_dir, f"session_{session_id}")  # Strands adds the prefix
         if os.path.exists(session_path):
             shutil.rmtree(session_path, ignore_errors=True)
-            print(f"🗑️ Cleared local session for {user_id}")
+            print(f"Cleared local session for {user_id}")
 
     # ─── Agent Run ──────────────────────────────────────────────────────────
 
@@ -478,7 +490,7 @@ class AgentManager:
         self,
         user_id: str,
         message: str,
-        mcp_url: str,
+        mcp_url: Optional[str],
         mcp_headers: dict,
         system_prompt: str,
         session_manager,
@@ -490,8 +502,11 @@ class AgentManager:
     ) -> str:
         
         try:
-            mcp_client = self._get_or_create_mcp_client(user_id, mcp_url, mcp_headers)
-            index = self._get_tool_index(user_id, mcp_client, apps)
+            if mcp_url:
+                mcp_client = self._get_or_create_mcp_client(user_id, mcp_url, mcp_headers)
+                index = self._get_tool_index(user_id, mcp_client, apps)
+            else:  # no apps yet: chat, tasks, memory and knowledge still work
+                index = ToolIndex([])
 
             free = next((t for n, t in index.tools.items() if n.upper() == availability.TOOL), None)
             if free:
@@ -555,25 +570,28 @@ class AgentManager:
 
     # ─── Process Message ────────────────────────────────────────────────────
 
-    async def process_message(self, user_id: str, message: str) -> str:
-        """Process a user message. Messages from the same user queue up; other users run in parallel."""
+    async def process_message(self, user_id: str, message: str, received_at: Optional[float] = None) -> str:
+        """Process a user message (received_at: when it reached us, before any queueing). Messages from the same user queue up; other users run in parallel."""
         lock = self._user_locks.setdefault(user_id, asyncio.Lock())
         if lock.locked():
-            print(f"⏳ {user_id[-8:]} already has a message running; queued")
+            print(f"{user_id[-8:]} already has a message running; queued")
+        received_at = received_at or time.time()
         async with lock, redis_client.shared_lock(f"agent:{user_id}"):
+            self._last_used[user_id] = time.time()
+            await self._close_idle_clients()
             started = time.time()
             outcome = "error"
             try:
-                reply, ok = await self._process_message(user_id, message)
+                reply, ok = await self._process_message(user_id, message, received_at)
                 outcome = "ok" if ok else "error"
             finally:
                 took = time.time() - started
                 metrics.REPLY_SECONDS.labels(outcome).observe(took)
-                print(f"⏱️ Reply took {took:.1f}s ({outcome})")
+                print(f"Reply took {took:.1f}s ({outcome})")
             await conversations.record(user_id, message, reply)
             return reply
 
-    async def _process_message(self, user_id: str, message: str) -> Tuple[str, bool]:
+    async def _process_message(self, user_id: str, message: str, received_at: float) -> Tuple[str, bool]:
         """One user message: settle any held action first, then run the agent. Returns (reply, ok)."""
         from src.services.task_service import user_tz
         from src.services.user_service import user_service
@@ -584,12 +602,23 @@ class AgentManager:
             extra += self._prompt_block("THE USER", f"Name: {name}")
         try:
             note = await action_guard.take_note(user_id)
-            pending = await action_guard.take_pending(user_id)
+            pending, asked_at = await action_guard.take_pending(user_id)
         except Exception as e:
-            print(f"⚠️ Could not read held actions: {type(e).__name__}")
-            note, pending = "", []
+            print(f"WARNING: Could not read held actions: {type(e).__name__}")
+            note, pending, asked_at = "", [], 0.0
         if note:
             extra += self._prompt_block("SINCE YOUR LAST REPLY", note)
+
+        waiting = []  # held actions the user hadn't been shown when they sent this message
+        if pending and received_at < asked_at and action_guard.parse_answer(message) != "no":
+            if action_guard.parse_answer(message) == "yes":  # it can't have been about these
+                await action_guard.save_pending(user_id, pending)
+                return action_guard.render(pending), True
+            waiting, pending = pending, []
+            await action_guard.save_pending(user_id, waiting, asked_at)  # still open, whatever happens below
+            extra += self._prompt_block("STILL WAITING FOR THE USER'S YES OR NO (NOT DONE)", "\n".join(
+                f"- {h['tool']} {json.dumps(h['args'], ensure_ascii=False, default=str)[:3000]}" for h in waiting)
+                + "\nThe new message was sent before they saw this. Call a tool again only if the message corrects it.")
 
         if pending:
             answer = action_guard.parse_answer(message)
@@ -631,7 +660,7 @@ class AgentManager:
             reply, ok = await self._agent_turn(user_id, message, extra, guard, turn_note)
             reply = reply.strip()
             if action_guard.is_internal(reply):
-                print("🛡️ reply repeated internal instructions; replaced")
+                print("reply repeated internal instructions; replaced")
                 reply = fallback or guard.clash_text or (action_guard.HELD if guard.held else "Sorry, I couldn't finish that. Please try again.")
         finally:
             guard.report_usage()
@@ -644,12 +673,16 @@ class AgentManager:
                    if a["outcome"] == "success" and not action_guard.is_read_only(a["tool"])]
             if did and not fallback:  # it worked, only the final answer failed: say so, or they may repeat it
                 return f"✅ Done: {', '.join(dict.fromkeys(did))}. I ran into a problem after that, so please check the rest before asking again.", False
+            if guard.changed and not fallback:
+                return "I ran into a problem partway. Some of it may already be saved, so please check before asking again.", False
             return (fallback or reply), bool(fallback)  # an approved action ran: report that rather than a generic error
         if guard.held:
+            replaced = {h["tool"] for h in guard.held}  # a correction takes the place of the earlier version
+            guard.held = [h for h in waiting if h["tool"] not in replaced] + guard.held
             try:
                 await action_guard.save_pending(user_id, guard.held)
             except Exception as e:
-                print(f"❌ Could not hold action for approval: {type(e).__name__}")
+                print(f"ERROR: Could not hold action for approval: {type(e).__name__}")
                 return "I couldn't prepare that action for your approval, so nothing was sent or changed. Please try again.", False
             for h in guard.held:
                 await audit.record(user_id, f"agent.{h['tool']}", outcome="held")
@@ -675,7 +708,7 @@ class AgentManager:
                     out.append({"tool": h["tool"], "ok": not action_guard.result_failed(res),
                                 "text": action_guard.result_text(res)[:1500]})
                 except Exception as e:  # never retried: it may have gone through
-                    print(f"❌ Approved {h['tool']} failed: {type(e).__name__} {str(e)[:200]}")
+                    print(f"ERROR: Approved {h['tool']} failed: {type(e).__name__} {str(e)[:200]}")
                     out.append({"tool": h["tool"], "ok": False,
                                 "text": "No confirmation was received. It may or may not have gone through."})
             return out
@@ -684,7 +717,7 @@ class AgentManager:
             url, headers = await self._get_user_mcp_url(user_id)
             results = await asyncio.to_thread(run, url, headers)
         except Exception as e:
-            print(f"❌ Approved actions could not start: {type(e).__name__} {str(e)[:200]}")
+            print(f"ERROR: Approved actions could not start: {type(e).__name__} {str(e)[:200]}")
             results = [{"tool": h["tool"], "ok": False, "text": "Could not reach the app, so nothing was done."} for h in held]
         await action_guard.note_write(user_id)
         for r in results:
@@ -715,14 +748,16 @@ class AgentManager:
         apps = await composio_service.connected_apps(user_id)
 
         # Trigger context: medium-priority updates (shown once) + recent items when asked
+        from src.services.trigger_service import trigger_service
+        shown = []
         try:
-            from src.services.trigger_service import trigger_service
-            system_prompt += await trigger_service.pop_medium_context(user_id)
+            updates, shown = await trigger_service.medium_context(user_id)
+            system_prompt += updates
             system_prompt += await trigger_service.recent_context(user_id, message)
         except Exception as e:
-            print(f"⚠️ Trigger context failed: {e}")
+            print(f"WARNING: Trigger context failed: {e}")
 
-        session_manager = self._get_session_manager(user_id)
+        session_manager = await asyncio.to_thread(self._get_session_manager, user_id)
         conversation_manager = SlidingWindowConversationManager(
             window_size=10, should_truncate_results=True
         )
@@ -736,11 +771,12 @@ class AgentManager:
                 user_id, message, mcp_url, mcp_headers,
                 system_prompt, session_manager, conversation_manager, guard, local_tools, note, apps
             )
+            await trigger_service.medium_shown(user_id, shown)
             return reply, True
 
         except Exception as e:
             error_msg = str(e)
-            print(f"❌ Agent error: {error_msg}")
+            print(f"ERROR: Agent error: {error_msg}")
             import traceback; traceback.print_exc()
 
             # Specific check: Quota or Throttling limits must NOT loop retries
@@ -749,15 +785,17 @@ class AgentManager:
                 "quota", "insufficient_quota", "accessdenied", "resourcenotfound"
             ])
             if is_throttled:
-                print("⚠️ Model quota/throttle reached. Aborting retry loop.")
+                print("WARNING: Model quota/throttle reached. Aborting retry loop.")
                 return "I'm getting too many requests right now. Please try again in a few minutes.", False
 
             # Retry once with cleared session on corruption (schema mismatch only)
-            if any(k in error_msg for k in ["ValidationException", "toolUse.name", "INVALID_ARGUMENT", "400"]):
-                print("🔄 Clearing corrupted session and retrying...")
-                self._clear_user_session(user_id)
+            if re.search(r"ValidationException|toolUse\.name|INVALID_ARGUMENT|\b400\b", error_msg):
+                print("Clearing corrupted session...")
+                await asyncio.to_thread(self._clear_user_session, user_id)
+                if guard.changed:  # running the message again would do it twice
+                    return "I encountered an error. Please try again.", False
                 guard.held.clear()  # the retry starts over
-                session_manager = self._get_session_manager(user_id)
+                session_manager = await asyncio.to_thread(self._get_session_manager, user_id)
                 try:
                     mcp_url, mcp_headers = await self._get_user_mcp_url(user_id)
                     reply = await asyncio.to_thread(
@@ -765,9 +803,10 @@ class AgentManager:
                         user_id, message, mcp_url, mcp_headers,
                         system_prompt, session_manager, conversation_manager, guard, local_tools, note, apps
                     )
+                    await trigger_service.medium_shown(user_id, shown)
                     return reply, True
                 except Exception as retry_err:
-                    print(f"❌ Retry failed: {retry_err}")
+                    print(f"ERROR: Retry failed: {retry_err}")
 
             return "I encountered an error. Please try again.", False
 
@@ -789,20 +828,39 @@ class AgentManager:
             return "I couldn't generate a response."
 
     async def clear_session(self, user_id: str):
-        """Forget a user's conversation, plus any action still waiting for approval"""
-        self._clear_user_session(user_id)
+        """Forget a user's conversation, plus any action still waiting for approval.
+        Waits for a reply in progress, which would otherwise save the old conversation again."""
+        async with self._user_locks.setdefault(user_id, asyncio.Lock()), redis_client.shared_lock(f"agent:{user_id}"):
+            await self._clear_session_now(user_id)
+
+    async def _clear_session_now(self, user_id: str):
+        await asyncio.to_thread(self._clear_user_session, user_id)
         action_guard.result_cache.clear(user_id)
         try:
             await action_guard.take_pending(user_id)
             await action_guard.take_note(user_id)
         except Exception as e:
-            print(f"⚠️ Held actions not cleared: {type(e).__name__}")
+            print(f"WARNING: Held actions not cleared: {type(e).__name__}")
         await self.reset_user_client(user_id)
+
+    async def _close_idle_clients(self, older_than: float = CLIENT_IDLE):
+        """Each open client keeps a thread and a connection; close those nobody has used for a while"""
+        cutoff = time.time() - older_than
+        for uid in [u for u in self._mcp_clients if self._last_used.get(u, 0) < cutoff]:
+            lock = self._user_locks.get(uid)
+            if not (lock and lock.locked()):
+                await self.reset_user_client(uid)
+
+    async def close(self):
+        """Close every tool connection (shutdown)"""
+        for uid in list(self._mcp_clients):
+            await self.reset_user_client(uid)
 
     async def reset_user_client(self, user_id: str, drop_url: bool = False):
         """Drop the cached tool connection; the next message reconnects"""
         client = self._mcp_clients.pop(user_id, None)
         self._tools_cache.pop(user_id, None)
+        self._client_apps.pop(user_id, None)
         if client:
             try:
                 await asyncio.to_thread(client.__exit__, None, None, None)

@@ -1,359 +1,223 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { CSSProperties, useEffect, useState } from "react"
 import Link from "next/link"
-import { api, LinkingStatus, Tool } from "@/lib/api"
+import { Bell, CalendarClock, Check, History, ListTodo, type LucideIcon, Plug, RefreshCw } from "lucide-react"
+import { api, AuditEntry, LinkingStatus, Task, Tool } from "@/lib/api"
+import { appLabel } from "@/lib/apps"
+import { describeAudit, outcomeOf } from "@/lib/audit"
+import { dueMoment, dueText, isOverdue } from "@/lib/task-format"
+import { useGreeting } from "@/hooks/use-greeting"
 import { useGuest } from "@/contexts/guest-context"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { toast } from "sonner"
-import {
-  MessageSquare,
-  Plug,
-  Brain,
-  Mail,
-  Calendar,
-  Sparkles,
-  ArrowRight,
-  ExternalLink,
-  CheckCircle2,
-  AlertCircle,
-  Activity,
-  ChevronRight,
-  ShieldCheck,
-  RefreshCw
-} from "lucide-react"
+import { EmptyState, ErrorState, Loading, Panel, RowList, Section, Status } from "@/components/dashboard/page"
+import { ActivityChart } from "@/components/dashboard/activity-chart"
 import { HealthList } from "@/components/health-list"
-import { RealisticPhoneSimulator } from "@/components/realistic-phone-simulator"
+import { CountUp } from "@/components/reveal"
+import { ToolLogo } from "@/components/tool-logo"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+
+const ACTIVITY_LIMIT = 200
+
+type Overview = {
+  linking: LinkingStatus | null
+  tools: Tool[] | null
+  memories: number | null
+  gmailAlerts: boolean | null
+  tasks: Task[] | null
+  activity: AuditEntry[] | null
+}
+
+/** null when a part couldn't be loaded, so it is never shown as "none". */
+async function read<T>(request: Promise<Response>, pick: (data: any) => T): Promise<T | null> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  try {
+    const res = await request
+    return res.ok ? pick(await res.json()) : null
+  } catch {
+    return null
+  }
+}
+
+async function fetchOverview(): Promise<Overview> {
+  const [linking, tools, memories, gmailAlerts, tasks, activity] = await Promise.all([
+    read<LinkingStatus>(api.getLinkingStatus(), (d) => d),
+    read<Tool[]>(api.getConnectedTools(), (d) => (d.tools || []).filter((t: Tool) => t.status === "active")),
+    read<number>(api.getMemories(), (d) => d.count || d.memories?.length || 0),
+    read<boolean>(api.getTriggerStatus(), (d) => !!d.configured),
+    read<Task[]>(api.getTasks("open"), (d) => d.tasks || []),
+    read<AuditEntry[]>(api.getAuditLog(undefined, ACTIVITY_LIMIT), (d) => d.entries || []),
+  ])
+  return { linking, tools, memories, gmailAlerts, tasks, activity }
+}
+
+const GUEST: Overview = { linking: { linked: false }, tools: [], memories: 0, gmailAlerts: false, tasks: [], activity: [] }
+
+const isToday = (t: Task) => !!t.due_at && dueMoment(t).toDateString() === new Date().toDateString()
+
+function Stat({ icon: Icon, label, value, href, warn, index }: { icon: LucideIcon; label: string; value: number | null; href: string; warn?: boolean; index: number }) {
+  return (
+    <li style={{ "--i": index } as CSSProperties} className="anim-pop">
+      <Link href={href} className="bg-card group flex h-full flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:gap-4 transition duration-200 hover:-translate-y-0.5 hover:border-primary/50 hover:shadow-lg hover:shadow-black/10">
+        <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-lg transition-transform duration-300 group-hover:-rotate-6 group-hover:scale-110",
+          warn ? "bg-highlight fill-glow text-highlight-foreground" : "bg-success text-success-foreground")}><Icon aria-hidden="true" className="size-5" /></span>
+        <span className="min-w-0">
+          {value === null ? <span className="text-muted-foreground block text-sm">Couldn’t check</span> : <CountUp value={value} className="block text-2xl leading-none font-bold tabular-nums" />}
+          <span className="text-muted-foreground mt-1.5 block text-sm">{label}</span>
+        </span>
+      </Link>
+    </li>
+  )
+}
+
+const byDue = (a: Task, b: Task) => (a.due_at ? Date.parse(a.due_at) : Infinity) - (b.due_at ? Date.parse(b.due_at) : Infinity)
 
 export default function DashboardPage() {
-  const { isGuest, requireAuth } = useGuest()
-  const [linking, setLinking] = useState<LinkingStatus | null>(null)
-  const [tools, setTools] = useState<Tool[]>([])
-  const [memoryCount, setMemoryCount] = useState(0)
-  const [triggerStatus, setTriggerStatus] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const greeting = useGreeting()
+  const { isGuest, user } = useGuest()
+  const [data, setData] = useState<Overview | null>(isGuest ? GUEST : null)
   const [refreshing, setRefreshing] = useState(false)
 
-  const loadData = async () => {
-    setRefreshing(true)
-    try {
-      const [linkRes, toolsRes, memRes, trigRes] = await Promise.all([
-        api.getLinkingStatus().catch(() => null),
-        api.getConnectedTools().catch(() => null),
-        api.getMemories().catch(() => null),
-        api.getTriggerStatus().catch(() => null)
-      ])
+  useEffect(() => {
+    if (!isGuest) fetchOverview().then(setData)
+  }, [isGuest])
 
-      if (linkRes && linkRes.ok) setLinking(await linkRes.json())
-      if (toolsRes && toolsRes.ok) {
-        const d = await toolsRes.json()
-        setTools(d.tools || [])
-      }
-      if (memRes && memRes.ok) {
-        const d = await memRes.json()
-        setMemoryCount(d.count || (d.memories ? d.memories.length : 0))
-      }
-      if (trigRes && trigRes.ok) {
-        const d = await trigRes.json()
-        setTriggerStatus(d.configured)
-      }
-    } catch {
-      // fallback
-    } finally {
-      setLoading(false)
-      setRefreshing(false)
-    }
+  const load = async () => {
+    setRefreshing(true)
+    setData(await fetchOverview())
+    setRefreshing(false)
   }
 
-  useEffect(() => {
-    loadData()
-  }, [])
+  if (!data) return <Loading />
+
+  const { linking, tools, memories, gmailAlerts, tasks, activity } = data
+  const steps = [
+    { done: linking && linking.linked, title: "Link your WhatsApp number", detail: "This is where you talk to Kai.", href: "/dashboard/whatsapp", action: "Link WhatsApp" },
+    { done: tools && tools.length > 0, title: "Connect an integration", detail: "Choose from hundreds. Gmail or Google Calendar is a good start.", href: "/dashboard/integrations", action: "Connect an integration" },
+    { done: gmailAlerts, title: "Turn on email alerts", detail: "Choose what is worth interrupting you for.", href: "/dashboard/triggers", action: "Set up alerts" },
+  ]
+  const unfinished = steps.some((s) => s.done === false)
+  const next = steps.findIndex((s) => s.done === false)
+  const overdue = tasks?.filter(isOverdue).length ?? 0
+  const dueToday = tasks ? tasks.filter((t) => isToday(t) && !isOverdue(t)).length : null
+  const headline = isGuest ? "This is where you see everything Kai does for you."
+    : overdue ? `${overdue} ${overdue === 1 ? "task is" : "tasks are"} overdue.`
+    : dueToday ? `${dueToday} ${dueToday === 1 ? "task is" : "tasks are"} due today.`
+    : tasks ? "Nothing is due today." : "What needs doing, and what Kai has been up to."
+  const upcoming = tasks && [...tasks].sort(byDue).slice(0, 5)
 
   return (
-    <div className="space-y-8">
-      {/* Top Welcome Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-3xl font-extrabold tracking-tight">Agent Command Center</h1>
-            <Badge variant="outline" className="border-primary/30 text-primary text-xs hidden sm:inline-flex">
-              v1.2 Active
-            </Badge>
-          </div>
-          <p className="text-muted-foreground mt-1 text-sm">
-            Autonomous multi-tool intelligence monitoring your communications and workspace.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (isGuest) {
-                requireAuth(undefined, {
-                  title: "Sign In to Sync Status",
-                  action: "sync live agent status and triggers",
-                })
-                return
-              }
-              loadData()
-            }}
-            disabled={refreshing}
-            className="h-9 gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>Sync Status</span>
-          </Button>
-
-          {linking?.linked ? (
-            <Button asChild size="sm" className="h-9 gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-medium shadow-sm">
-              <a
-                href={`https://wa.me/${String(linking.phone_number ?? '').replace(/\+/g, '')}`}
-                target="_blank"
-                rel="noreferrer"
-              >
-                <MessageSquare className="size-3.5" />
-                <span>Open WhatsApp</span>
-                <ExternalLink className="size-3 opacity-75" />
-              </a>
-            </Button>
-          ) : (
-            <Button asChild size="sm" className="h-9 gap-1.5 bg-primary text-primary-foreground font-medium shadow-sm">
-              <Link href="/dashboard/whatsapp">
-                <MessageSquare className="size-3.5" />
-                <span>Link WhatsApp</span>
-              </Link>
+    <div className="space-y-10">
+      <div className="space-y-4">
+        <header className="bg-field relative isolate overflow-hidden rounded-2xl px-6 py-8 text-white sm:px-8">
+          <div aria-hidden="true" className="anim-sunrise sun absolute right-10 -bottom-28 -z-10 hidden size-60 sm:block" />
+          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{isGuest || !user?.name ? greeting : `${greeting}, ${user.name.split(" ")[0]}`}</h1>
+          <p className="mt-2 max-w-prose text-lg text-white/90">{headline}</p>
+          {!isGuest && (
+            <Button size="sm" variant="ghost" onClick={load} disabled={refreshing} className="mt-5 border border-white/40 text-white hover:bg-white/15 hover:text-white">
+              <RefreshCw className={cn(refreshing && "animate-spin")} /> Refresh
             </Button>
           )}
-        </div>
+        </header>
+        <ul className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+          <Stat index={0} icon={ListTodo} label="Open tasks" value={tasks && tasks.length} href="/dashboard/tasks" />
+          <Stat index={1} icon={CalendarClock} label="Due today" value={dueToday} href="/dashboard/tasks" warn={!!dueToday} />
+          <Stat index={2} icon={Bell} label="Overdue" value={tasks && overdue} href="/dashboard/tasks" warn={overdue > 0} />
+          <Stat index={3} icon={Plug} label="Integrations" value={tools && tools.length} href="/dashboard/integrations" />
+        </ul>
       </div>
 
-      {/* Onboarding Alert Banner if WhatsApp not linked */}
-      {!linking?.linked && !loading && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="size-9 rounded-xl bg-amber-500/20 text-amber-500 flex items-center justify-center shrink-0 mt-0.5">
-              <AlertCircle className="size-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-semibold text-foreground">Complete Setup: Link WhatsApp Number</h4>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Connect your WhatsApp number with an instant OTP to start delegating emails and scheduling tasks.
-              </p>
-            </div>
-          </div>
-          <Button asChild size="sm" className="bg-amber-600 hover:bg-amber-700 text-white shrink-0">
-            <Link href="/dashboard/whatsapp">
-              Link in 30 Seconds <ArrowRight className="size-3.5 ml-1" />
-            </Link>
-          </Button>
-        </div>
+      {unfinished && (
+        <Section title="Finish setting up">
+          <ol className="bg-card divide-y rounded-xl border">
+            {steps.map((s, i) => (
+              <li key={s.title} style={{ "--i": i } as CSSProperties} className="anim-row flex flex-wrap items-center gap-x-4 gap-y-3 p-4 sm:flex-nowrap sm:px-5">
+                <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold",
+                  s.done ? "bg-success text-success-foreground" : "border-input border")}>
+                  {s.done ? <Check aria-label="Done" className="size-4" /> : i + 1}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className={cn("font-semibold", s.done && "text-muted-foreground")}>{s.title}</p>
+                  <p className="text-muted-foreground text-sm">{s.done === null ? "Couldn\u2019t check this just now." : s.detail}</p>
+                </div>
+                {!s.done && (
+                  <Button asChild size="sm" variant={i === next ? "default" : "outline"} className="ml-11 sm:ml-0">
+                    <Link href={s.href}>{s.action}</Link>
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        </Section>
       )}
 
-      {/* Main Grid: Left Side 4 Square KPI Cards & Architecture + Right Side Phone Animation Shifted Up */}
-      <div className="grid lg:grid-cols-12 gap-8 items-start pt-2">
-        {/* Left Column: Metric Cards, Tools & System Architecture (7 cols) */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* 4 KPI Metric Cards: Uniform 2x2 Grid with Equal Sizing */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* WhatsApp Card */}
-            <Link
-              href="/dashboard/whatsapp"
-              className="glass-card rounded-2xl p-5 border border-border/70 hover:border-emerald-500/40 relative group h-[175px] w-full flex flex-col justify-between transition-all hover:scale-[1.01]"
-            >
-              <div className="flex items-center justify-between">
-                <div className="size-10 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center shrink-0">
-                  <MessageSquare className="size-5" />
-                </div>
-                <Badge
-                  variant="secondary"
-                  className={
-                    linking?.linked
-                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/20 text-[10px] font-medium px-2 py-0.5"
-                      : "bg-muted text-muted-foreground text-[10px] font-medium px-2 py-0.5"
-                  }
-                >
-                  {linking?.linked ? "Active" : "Unlinked"}
-                </Badge>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">WhatsApp Gateway</p>
-                <h3 className="text-xl font-bold tracking-tight text-foreground mt-1 truncate">
-                  {linking?.linked ? linking.phone_number : "Not Linked"}
-                </h3>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  {linking?.linked ? "2-Way Chat Stream Ready" : "Click to connect number"}
-                </p>
-              </div>
-              <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs text-emerald-400 font-medium">
-                <span>{linking?.linked ? "Open WhatsApp" : "Connect Number"}</span>
-                <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </Link>
+      <div className="grid grid-cols-1 gap-x-8 gap-y-10 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="space-y-10">
+          <Section title="Open tasks" actions={<Button asChild variant="link" className="h-auto p-0"><Link href="/dashboard/tasks">See all tasks</Link></Button>}>
+            {!upcoming ? (
+              <ErrorState message="Your tasks couldn’t be loaded." onRetry={load} />
+            ) : upcoming.length === 0 ? (
+              <EmptyState icon={ListTodo} title="Nothing to do">Tell Kai “remind me to…” on WhatsApp, or add a task yourself.</EmptyState>
+            ) : (
+              <RowList>
+                {upcoming.map((t, i) => (
+                  <li key={t.id} style={{ "--i": i } as CSSProperties} className="anim-row flex items-start justify-between gap-4 px-4 py-3 text-sm">
+                    <span className="min-w-0 font-medium break-words">{t.title}</span>
+                    {t.due_at && (isOverdue(t)
+                      ? <Status tone="danger">Overdue</Status>
+                      : <span className="text-muted-foreground shrink-0">{dueText(t)}</span>)}
+                  </li>
+                ))}
+              </RowList>
+            )}
+          </Section>
 
-            {/* Connected Tools Card (Toolkits) */}
-            <Link
-              href="/dashboard/integrations"
-              className="glass-card rounded-2xl p-5 border border-border/70 hover:border-indigo-500/40 relative group h-[175px] w-full flex flex-col justify-between transition-all hover:scale-[1.01]"
-            >
-              <div className="flex items-center justify-between">
-                <div className="size-10 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center shrink-0">
-                  <Plug className="size-5" />
-                </div>
-                <Badge variant="secondary" className="bg-indigo-500/15 text-indigo-400 border-indigo-500/20 text-[10px] font-medium px-2 py-0.5">
-                  {tools.length} Connected
-                </Badge>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Toolkits</p>
-                <h3 className="text-xl font-bold tracking-tight text-foreground mt-1 truncate">
-                  {tools.length > 0 ? `${tools.length} Active Services` : "No Tools"}
-                </h3>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  Gmail, Calendar & Docs
-                </p>
-              </div>
-              <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs text-indigo-400 font-medium">
-                <span>Configure Tools</span>
-                <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </Link>
-
-            {/* Long-Term Memory Card */}
-            <Link
-              href="/dashboard/memory"
-              className="glass-card rounded-2xl p-5 border border-border/70 hover:border-purple-500/40 relative group h-[175px] w-full flex flex-col justify-between transition-all hover:scale-[1.01]"
-            >
-              <div className="flex items-center justify-between">
-                <div className="size-10 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center shrink-0">
-                  <Brain className="size-5" />
-                </div>
-                <Badge variant="secondary" className="bg-purple-500/15 text-purple-400 border-purple-500/20 text-[10px] font-medium px-2 py-0.5">
-                  Semantic
-                </Badge>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Agent Memory</p>
-                <h3 className="text-xl font-bold tracking-tight text-foreground mt-1 truncate">
-                  {memoryCount} Memory Vectors
-                </h3>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  Preferences & Context
-                </p>
-              </div>
-              <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs text-purple-400 font-medium">
-                <span>Manage Memory</span>
-                <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </Link>
-
-            {/* Gmail Radar Card */}
-            <Link
-              href="/dashboard/integrations"
-              className="glass-card rounded-2xl p-5 border border-border/70 hover:border-red-500/40 relative group h-[175px] w-full flex flex-col justify-between transition-all hover:scale-[1.01]"
-            >
-              <div className="flex items-center justify-between">
-                <div className="size-10 rounded-xl bg-red-500/10 text-red-500 flex items-center justify-center shrink-0">
-                  <Mail className="size-5" />
-                </div>
-                <Badge
-                  variant="secondary"
-                  className={
-                    triggerStatus
-                      ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/20 text-[10px] font-medium px-2 py-0.5"
-                      : "bg-muted text-muted-foreground text-[10px] font-medium px-2 py-0.5"
-                  }
-                >
-                  {triggerStatus ? "Push Active" : "Standby"}
-                </Badge>
-              </div>
-              <div>
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Gmail Radar</p>
-                <h3 className="text-xl font-bold tracking-tight text-foreground mt-1 truncate">
-                  {triggerStatus ? "Real-Time Watch" : "Trigger Offline"}
-                </h3>
-                <p className="text-xs text-muted-foreground mt-1 truncate">
-                  Enable in integrations
-                </p>
-              </div>
-              <div className="pt-2 border-t border-border/40 flex items-center justify-between text-xs text-red-400 font-medium">
-                <span>Monitor Inbound</span>
-                <ChevronRight className="size-3.5 group-hover:translate-x-0.5 transition-transform" />
-              </div>
-            </Link>
-          </div>
-
-          {/* Quick Integration Jump */}
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="font-bold text-base text-foreground">Workspace Synchronization</h3>
-                <p className="text-xs text-muted-foreground">Status of connected communication and productivity channels</p>
-              </div>
-              <Button asChild variant="ghost" size="sm" className="text-xs">
-                <Link href="/dashboard/integrations">
-                  Configure Tools <ChevronRight className="size-3.5 ml-1" />
-                </Link>
-              </Button>
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between p-3.5 rounded-xl border border-border/40 bg-muted/20">
-                <div className="flex items-center gap-3">
-                  <div className="size-8 rounded-lg bg-red-500/10 text-red-500 flex items-center justify-center">
-                    <Mail className="size-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold">Gmail Action Parser</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {triggerStatus ? "Active webhook listener on incoming messages" : "Sync enabled on demand"}
-                    </p>
-                  </div>
-                </div>
-                <Badge variant="outline" className={triggerStatus ? "border-emerald-500/40 text-emerald-400" : ""}>
-                  {triggerStatus ? "Live Push" : "Active"}
-                </Badge>
-              </div>
-
-              <div className="flex items-center justify-between p-3.5 rounded-xl border border-border/40 bg-muted/20">
-                <div className="flex items-center gap-3">
-                  <div className="size-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center">
-                    <Calendar className="size-4" />
-                  </div>
-                  <div>
-                    <p className="text-xs font-semibold">Google Calendar & Meet</p>
-                    <p className="text-[11px] text-muted-foreground">Meeting coordination and conflict resolution</p>
-                  </div>
-                </div>
-                <Badge variant="outline" className="border-blue-500/40 text-blue-400">
-                  Synced
-                </Badge>
-              </div>
-            </div>
-          </div>
-
-          {/* Live service checks */}
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 space-y-4">
-            <div className="flex items-center gap-2 border-b border-border/60 pb-3">
-              <Activity className="size-4 text-emerald-400" />
-              <h3 className="font-semibold text-sm text-foreground">Service Status</h3>
-            </div>
-            <HealthList />
-            <div className="rounded-xl bg-primary/5 border border-primary/20 p-3 text-xs text-muted-foreground leading-relaxed">
-              <span className="font-semibold text-foreground flex items-center gap-1 mb-1">
-                <ShieldCheck className="size-3.5 text-primary" />
-                You stay in control
-              </span>
-              Kai asks for your approval before sending messages, inviting people or deleting anything. See everything it has done under Activity.
-            </div>
-          </div>
+          <Section title="Recent activity" actions={<Button asChild variant="link" className="h-auto p-0"><Link href="/dashboard/activity">See all activity</Link></Button>}>
+            {!activity ? (
+              <ErrorState message="Your activity couldn’t be loaded." onRetry={load} />
+            ) : activity.length === 0 ? (
+              <EmptyState icon={History} title="Nothing yet">Everything Kai does for you is listed here.</EmptyState>
+            ) : (
+              <RowList>
+                {activity.slice(0, 5).map((e, i) => (
+                  <li key={e.id} style={{ "--i": i } as CSSProperties} className="anim-row flex items-center justify-between gap-4 px-4 py-3 text-sm">
+                    <span className="min-w-0 break-words">{describeAudit(e)}</span>
+                    <Status tone={outcomeOf(e).tone}>{outcomeOf(e).text}</Status>
+                  </li>
+                ))}
+              </RowList>
+            )}
+          </Section>
         </div>
 
-        {/* Right Column: Realistic Phone with WhatsApp Animation (5 cols, shifted up) */}
-        <div className="lg:col-span-5 flex flex-col items-center lg:sticky lg:top-20">
-          <RealisticPhoneSimulator />
+        <div className="space-y-10">
+          {activity && activity.length > 0 && <Section title="Kai this week"><ActivityChart entries={activity} limit={ACTIVITY_LIMIT} /></Section>}
+          <Section title="Connections">
+            <Panel className="p-0 text-sm">
+              <dl className="divide-y">
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-muted-foreground">WhatsApp</dt>
+                  <dd className="font-medium">{!linking ? "Couldn’t check" : linking.linked ? linking.phone_number : "Not linked"}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-muted-foreground">Integrations</dt>
+                  <dd className="flex flex-wrap justify-end gap-2 font-medium">
+                    {!tools ? "Couldn’t check" : tools.length === 0 ? "None yet" : tools.map((t) => <ToolLogo key={t.toolkit} name={t.toolkit} alt={appLabel(t.toolkit)} size="sm" />)}
+                  </dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-muted-foreground">Email alerts</dt>
+                  <dd className="font-medium">{gmailAlerts === null ? "Couldn’t check" : gmailAlerts ? "On" : "Off"}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 px-4 py-3">
+                  <dt className="text-muted-foreground">Memories</dt>
+                  <dd className="font-medium">{memories ?? "Couldn’t check"}</dd>
+                </div>
+              </dl>
+            </Panel>
+          </Section>
+          <Section title="Service status">
+            <Panel className="px-4 py-1"><HealthList /></Panel>
+          </Section>
         </div>
       </div>
     </div>

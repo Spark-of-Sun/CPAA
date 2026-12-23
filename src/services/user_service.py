@@ -2,7 +2,7 @@
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from src.database import async_session
 from src.models.db_models import AgentSession, ToolConnection, User
@@ -11,6 +11,15 @@ from src.models.db_models import AgentSession, ToolConnection, User
 def session_id_for(user_id: str) -> str:
     """Must match AgentManager's session naming: one running conversation per user."""
     return f"user-{user_id.replace('|', '_').replace(':', '_')}"
+
+
+async def free_email(session, user_id: str, email: Optional[str]) -> Optional[str]:
+    """The address, unless another account already has it. The same person signing in another way
+    (Google, then a password) gets a second id, and addresses are unique."""
+    if email and (await session.execute(select(User.id).where(
+            func.lower(User.email) == email.lower(), User.id != user_id))).scalars().first():
+        return None
+    return email
 
 
 class UserService:
@@ -36,7 +45,7 @@ class UserService:
     async def ensure_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None) -> Dict:
         async with async_session() as s:
             if not await s.get(User, user_id):
-                s.add(User(id=user_id, name=name, email=email, preferences={}))
+                s.add(User(id=user_id, name=name, email=await free_email(s, user_id, email), preferences={}))
                 await s.commit()
         return await self.get_user(user_id)
 
@@ -68,7 +77,7 @@ class UserService:
                 await s.commit()
             return name
         except Exception as e:
-            print(f"⚠️ Session activity not recorded: {type(e).__name__}")
+            print(f"WARNING: Session activity not recorded: {type(e).__name__}")
             return None
 
     async def get_user_sessions(self, user_id: str) -> List[Dict]:

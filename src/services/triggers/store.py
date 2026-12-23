@@ -48,18 +48,18 @@ async def add_item(uid: str, item: Dict, count: int, minutes: int) -> bool:
         return False
     await r.expire(zkey, SAFETY_TTL)
     await r.expire(_k(uid, "data"), SAFETY_TTL)
-    await prune(uid, item["toolkit"], count, minutes)
+    await prune(uid, item["toolkit"], count, minutes, keep=item["id"])  # a late one still has to be ranked
     return True
 
 
-async def prune(uid: str, toolkit: str, count: int, minutes: int) -> int:
+async def prune(uid: str, toolkit: str, count: int, minutes: int, keep: str = "") -> int:
     r = await _r()
     zkey = _k(uid, f"items:{toolkit}")
     nth = await r.zrevrange(zkey, count - 1, count - 1, withscores=True)
     if not nth:  # fewer than `count` items: keep everything
         return 0
     cutoff = min(time.time() - minutes * 60, nth[0][1])
-    old = await r.zrangebyscore(zkey, "-inf", f"({cutoff}")
+    old = [i for i in await r.zrangebyscore(zkey, "-inf", f"({cutoff}") if i != keep]
     if old:
         await r.zrem(zkey, *old)
         # keep bodies still referenced by a pending batch
@@ -182,6 +182,19 @@ async def mark_sent(uid: str, ids: List[str]):
     await r.expire(_k(uid, "sent"), SENT_TTL)
 
 
+async def claim_send(uid: str, item_id: str) -> bool:
+    """True for whoever gets to send this item; False if it was sent, or is being sent elsewhere"""
+    r = await _r()
+    first = bool(await r.sadd(_k(uid, "sent"), item_id))
+    await r.expire(_k(uid, "sent"), SENT_TTL)
+    return first
+
+
+async def unclaim(uid: str, ids: List[str]):
+    if ids:
+        await (await _r()).srem(_k(uid, "sent"), *ids)
+
+
 async def was_sent(uid: str, item_id: str) -> bool:
     r = await _r()
     return bool(await r.sismember(_k(uid, "sent"), item_id))
@@ -229,6 +242,8 @@ async def clear_toolkit(uid: str, toolkit: str):
         await r.hdel(_k(uid, "data"), *ids)
         await r.hdel(_k(uid, "full"), *ids)
     await r.delete(zkey, _k(uid, f"batch:{toolkit}"))
+    for name in ("medium", "digest"):
+        await queue_take(uid, name, ids=[i["id"] for i in await queue_peek(uid, name) if i.get("toolkit") == toolkit])
 
 
 async def incr(key: str, ttl: int) -> int:

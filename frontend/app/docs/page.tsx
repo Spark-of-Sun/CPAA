@@ -1,187 +1,94 @@
-import Link from 'next/link';
-import { MarketingNavbar } from '@/components/marketing-navbar';
-import { MarketingFooter } from '@/components/marketing-footer';
-import { Badge } from '@/components/ui/badge';
-import {
-  BookOpen,
-  Terminal,
-  Code2,
-  Layers,
-  Zap,
-  ShieldCheck,
-  CheckCircle2,
-  ChevronRight,
-  ExternalLink,
-  Cpu
-} from 'lucide-react';
+import type { Metadata } from "next"
+import Link from "next/link"
+import { CodeBlock, SitePage } from "@/components/site/site-page"
 
-export default function DocumentationPage() {
+export const metadata: Metadata = { title: "Docs" }
+
+const TOC = [["quickstart", "Quickstart"], ["commands", "WhatsApp commands"], ["architecture", "Architecture"], ["composio", "Integrations"], ["webhooks", "Alerts"], ["memory-engine", "Memory"], ["security", "Security"], ["rate-limits", "Rate limits"]]
+const STEPS = [
+  ["Sign in", "Use the Sign in button on any page. Accounts are handled by Auth0."],
+  ["Link WhatsApp", "Enter your number in the dashboard, then type the 6-digit code you receive. During the pilot your number must be on our list first."],
+  ["Connect an integration", "Open Integrations and connect Gmail or Google Calendar. You sign in on the app’s own page."],
+  ["Send Kai a message", "Try “What are my meetings today?” or “Summarize urgent emails”."],
+]
+const COMMANDS = [["help", "Shows what Kai can do"], ["/reset", "Starts a new conversation. Memories and tasks are kept."], ["otp or link", "Links the number you’re writing from"], ["unlink", "Removes the link to your account"]]
+const LAYERS = [
+  ["Interface", "WhatsApp (Meta Cloud API) and the Next.js dashboard", "Chat, settings, tasks and history"],
+  ["Gateway", "Cloudflare Tunnel, nginx and a rate limiter", "HTTPS, routing and limits"],
+  ["Application", "FastAPI and Python", "Signature checks, verified numbers, approvals, tasks and alerts"],
+  ["Integration", "Composio (MCP)", "One interface to Gmail, Calendar, Meet, Slack and hundreds of other integrations"],
+  ["Language model", "AWS Bedrock; Gemini, Claude and OpenAI also supported", "Understanding, planning, ranking and writing"],
+  ["Data", "PostgreSQL, Redis and Mem0", "Users, tasks, history and knowledge; queues; personal facts"],
+]
+const H2 = "text-2xl font-bold tracking-tight"
+const P = "text-muted-foreground mt-3 max-w-prose leading-relaxed"
+
+export default function DocsPage() {
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground bg-grid-pattern relative">
-      <MarketingNavbar />
-
-      <main className="flex-1 py-16 md:py-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid lg:grid-cols-12 gap-10">
-          {/* Docs Sidebar Nav */}
-          <aside className="lg:col-span-3 space-y-6">
-            <div>
-              <p className="text-xs font-bold text-foreground uppercase tracking-wider mb-2">Getting Started</p>
-              <ul className="space-y-1.5 text-xs">
-                <li><a href="#quickstart" className="text-primary font-semibold">1. Quickstart Guide</a></li>
-                <li><a href="#whatsapp-linking" className="text-muted-foreground hover:text-foreground">2. WhatsApp Onboarding</a></li>
-                <li><a href="#architecture" className="text-muted-foreground hover:text-foreground">3. 6-Layer Architecture</a></li>
-                <li><a href="#security" className="text-muted-foreground hover:text-foreground">4. Token Encryption</a></li>
-              </ul>
-            </div>
-
-            <div>
-              <p className="text-xs font-bold text-foreground uppercase tracking-wider mb-2">Core Guides</p>
-              <ul className="space-y-1.5 text-xs">
-                <li><a href="#composio" className="text-muted-foreground hover:text-foreground">Composio Connectors</a></li>
-                <li><a href="#webhooks" className="text-muted-foreground hover:text-foreground">Email Alerts</a></li>
-                <li><a href="#memory-engine" className="text-muted-foreground hover:text-foreground">Hybrid Memory Engine</a></li>
-                <li><a href="#rate-limits" className="text-muted-foreground hover:text-foreground">Rate Limiting & SLA</a></li>
-              </ul>
-            </div>
-
-            <div className="p-4 rounded-xl border border-border bg-card/40 space-y-2">
-              <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Terminal className="size-3.5 text-primary" /> API Reference
-              </span>
-              <p className="text-[11px] text-muted-foreground">Looking for REST endpoints and schemas?</p>
-              <Link href="/api-reference" className="text-xs text-primary font-medium hover:underline inline-flex items-center gap-1">
-                Explore Endpoints <ChevronRight className="size-3" />
-              </Link>
-            </div>
-          </aside>
-
-          {/* Docs Content */}
-          <div className="lg:col-span-9 space-y-12">
-            <div>
-              <Badge variant="outline" className="mb-3 px-3 py-1 border-primary/30 text-primary">
-                CPAA Developer Documentation
-              </Badge>
-              <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-                Architectural Guide & Developer Quickstart
-              </h1>
-              <p className="mt-3 text-muted-foreground text-sm sm:text-base leading-relaxed">
-                Welcome to the official developer guide for the Configurable Personal AI Agent (CPAA). Learn how CPAA orchestrates multi-platform productivity tools through WhatsApp.
-              </p>
-            </div>
-
-            {/* Quickstart Section */}
-            <section id="quickstart" className="space-y-4 pt-4 border-t border-border">
-              <h2 className="text-2xl font-bold tracking-tight">1. Quickstart Guide</h2>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                Getting started with CPAA requires zero app installation. Follow these four steps to initialize your agent:
-              </p>
-
-              <div className="grid gap-4 pt-2">
-                <div className="p-4 rounded-xl border border-border bg-card/40 space-y-1">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <span className="size-6 rounded-full bg-primary/20 text-primary text-xs flex items-center justify-center font-bold">1</span>
-                    <span>Sign in with Auth0</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground pl-8">
-                    Authenticate via Auth0 to establish an encrypted user session with an isolated tenant boundary.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl border border-border bg-card/40 space-y-1">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <span className="size-6 rounded-full bg-primary/20 text-primary text-xs flex items-center justify-center font-bold">2</span>
-                    <span>Link WhatsApp with OTP</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground pl-8">
-                    Provide your phone number in the dashboard. Enter the 6-digit verification passcode delivered to your WhatsApp.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl border border-border bg-card/40 space-y-1">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <span className="size-6 rounded-full bg-primary/20 text-primary text-xs flex items-center justify-center font-bold">3</span>
-                    <span>Authorize Composio Workspace Tools</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground pl-8">
-                    Grant 1-click OAuth access to Gmail, Google Calendar, and Docs. Access tokens are held by Composio, not by CPAA.
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl border border-border bg-card/40 space-y-1">
-                  <div className="flex items-center gap-2 font-semibold text-sm">
-                    <span className="size-6 rounded-full bg-primary/20 text-primary text-xs flex items-center justify-center font-bold">4</span>
-                    <span>Start Chatting on WhatsApp</span>
-                  </div>
-                  <p className="text-xs text-muted-foreground pl-8">
-                    Text: <code>"What are my meetings today?"</code> or <code>"Summarize urgent emails"</code>.
-                  </p>
-                </div>
-              </div>
-            </section>
-
-            {/* Architecture Overview */}
-            <section id="architecture" className="space-y-4 pt-4 border-t border-border">
-              <h2 className="text-2xl font-bold tracking-tight">2. The 6-Layer Architecture</h2>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                CPAA is structured into six layers, so each part can change without breaking the others:
-              </p>
-
-              <div className="p-5 rounded-2xl bg-muted/60 dark:bg-zinc-950 border border-border dark:border-zinc-800 font-mono text-xs text-foreground dark:text-zinc-300 space-y-2 overflow-x-auto shadow-inner">
-                <p className="text-emerald-600 dark:text-emerald-400 font-semibold"># 6-Layer System Architecture</p>
-                <p>[User on WhatsApp] ──&gt; (Meta Cloud API Webhook)</p>
-                <p>                     │</p>
-                <p>                     ▼</p>
-                <p>[Layer 1: Gateway]    ──&gt; Nginx + FastAPI (HTTPS, Rate Limit: 100 req/min/user)</p>
-                <p>                     │</p>
-                <p>                     ▼</p>
-                <p>[Layer 2: App Engine] ──&gt; FastAPI (Agent Manager, Sliding Context Window)</p>
-                <p>                     │</p>
-                <p>                     ▼</p>
-                <p>[Layer 3: Composio]   ──&gt; Tool Connectors (Gmail, Calendar, Slack, Meet)</p>
-                <p>                     │</p>
-                <p>                     ▼</p>
-                <p>[Layer 4: Intelligence]──&gt; AWS Bedrock / Kimi-K2 Reasoning Engine</p>
-                <p>                     │</p>
-                <p>                     ▼</p>
-                <p>[Layer 5: Memory]     ──&gt; Redis (Sliding window) + PostgreSQL (Durable records)</p>
-                <p>[Layer 6: Security]   ──&gt; Signed webhooks, approvals, activity log</p>
-              </div>
-            </section>
-
-            {/* Code Sample */}
-            <section id="composio" className="space-y-4 pt-4 border-t border-border">
-              <h2 className="text-2xl font-bold tracking-tight">3. Sample Prompt Execution in Python</h2>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                Backend orchestrators can interact with the agent manager via FastAPI client bindings:
-              </p>
-
-              <div className="p-5 rounded-2xl bg-muted/60 dark:bg-zinc-950 border border-border dark:border-zinc-800 font-mono text-xs text-foreground dark:text-zinc-300 overflow-x-auto shadow-inner">
-                <pre>{`import httpx
-
-async def query_cpaa_agent(user_id: str, prompt: str):
-    headers = {"Authorization": f"Bearer {SESSION_TOKEN}"}
-    payload = {
-        "user_id": user_id,
-        "message": prompt,
-        "channel": "whatsapp"
-    }
-    
-    # Checks calendars for clashes and prepares emails for approval
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            "https://api.cpaa.ai/v1/agent/chat",
-            json=payload,
-            headers=headers,
-            timeout=10.0
-        )
-        return response.json()`}</pre>
-              </div>
-            </section>
-          </div>
+    <SitePage title="Docs" lead="How to set up CPAA, and how it works underneath.">
+      <div className="grid gap-12 lg:grid-cols-[12rem_minmax(0,1fr)] lg:gap-16">
+        <nav aria-label="On this page" className="lg:sticky lg:top-24 lg:self-start">
+          <p className="font-semibold">On this page</p>
+          <ul className="mt-2">
+            {TOC.map(([id, label]) => <li key={id}><a href={`#${id}`} className="text-muted-foreground hover:text-foreground inline-block py-1">{label}</a></li>)}
+          </ul>
+          <Link href="/api-reference" className="text-primary mt-4 inline-block font-semibold underline underline-offset-4">API reference</Link>
+        </nav>
+        <div className="min-w-0 space-y-14">
+          <section id="quickstart">
+            <h2 className={H2}>Quickstart</h2>
+            <ol className="mt-6 space-y-6">
+              {STEPS.map(([title, text], i) => (
+                <li key={title} id={i === 1 ? "whatsapp-linking" : undefined} className="flex gap-4">
+                  <span aria-hidden="true" className="bg-secondary flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold">{i + 1}</span>
+                  <div><p className="font-semibold">{title}</p><p className="text-muted-foreground mt-1 max-w-prose leading-relaxed">{text}</p></div>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <section id="commands">
+            <h2 className={H2}>WhatsApp commands</h2>
+            <dl className="mt-5 divide-y border-y">
+              {COMMANDS.map(([c, text]) => (
+                <div key={c} className="grid gap-1 py-3 sm:grid-cols-[9rem_1fr]"><dt className="font-semibold">{c}</dt><dd className="text-muted-foreground">{text}</dd></div>
+              ))}
+            </dl>
+          </section>
+          <section id="architecture">
+            <h2 className={H2}>Architecture</h2>
+            <p className={P}>Six layers, each with one job, so one can change without breaking the others.</p>
+            <ol className="mt-5 divide-y border-y">
+              {LAYERS.map(([name, tech, job]) => (
+                <li key={name} className="grid gap-1 py-4 sm:grid-cols-[9rem_1fr]">
+                  <p className="font-semibold">{name}</p>
+                  <div><p>{tech}</p><p className="text-muted-foreground">{job}</p></div>
+                </li>
+              ))}
+            </ol>
+            <div className="mt-6"><CodeBlock label="How a message travels">{"WhatsApp > nginx > FastAPI (signature, verified number, limit)\n  > Kai > your integrations > reply"}</CodeBlock></div>
+          </section>
+          <section id="composio">
+            <h2 className={H2}>Integrations</h2>
+            <p className={P}>Composio handles sign-in and access tokens for every integration. CPAA stores a connection ID and its status, and never sees passwords.</p>
+          </section>
+          <section id="webhooks">
+            <h2 className={H2}>Alerts</h2>
+            <p className={P}>New emails and messages are collected and rated together, every 15 minutes by default. High priority is sent on WhatsApp, medium waits for your next chat, and low goes in the daily summary. Senders and phrases you choose skip the wait.</p>
+          </section>
+          <section id="memory-engine">
+            <h2 className={H2}>Memory</h2>
+            <p className={P}>Kai keeps the last 10 messages in view. Personal facts and preferences are saved for longer, chat history is searchable, and your company and project notes are searched by meaning. You can view and delete all of it in the dashboard.</p>
+          </section>
+          <section id="security">
+            <h2 className={H2}>Security</h2>
+            <p className={P}>Webhooks must be signed, history and notes are encrypted before storage, and risky actions wait for approval. <Link href="/security" className="text-foreground underline underline-offset-2">Read more about security</Link></p>
+          </section>
+          <section id="rate-limits">
+            <h2 className={H2}>Rate limits</h2>
+            <p className={P}>Each user can make 100 requests a minute.</p>
+          </section>
         </div>
-      </main>
-
-      <MarketingFooter />
-    </div>
-  );
+      </div>
+    </SitePage>
+  )
 }

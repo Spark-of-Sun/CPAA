@@ -37,7 +37,7 @@ class MCPManager:
             )
             return client
         except Exception as e:
-            print(f"❌ MCP client creation failed for user {user_id}: {e}")
+            print(f"ERROR: MCP client creation failed for user {user_id}: {e}")
             raise
     
     @contextmanager

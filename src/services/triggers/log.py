@@ -35,4 +35,4 @@ def backend(msg: str):
 def event_line(toolkit: str, user_id: str, title: str, priority: str = "", action: str = ""):
     p = f" | {priority.upper()}" if priority else ""
     a = f" → {action}" if action else ""
-    backend(f"📨 trigger {toolkit} | user …{_short(user_id)} | {title[:60]!r}{p}{a}")
+    backend(f"trigger {toolkit} | user …{_short(user_id)} | {title[:60]!r}{p}{a}")

@@ -27,6 +27,9 @@ _ID_KEYS = ["message_id", "id", "event_id", "ts", "issue_id", "key", "uuid"]
 _SLACK_EMOJI = re.compile(r":[a-z0-9_+\-]+:")
 
 
+_CHANGE = re.compile(r"UPDATED|CHANGED|EDITED|MODIFIED|MOVED", re.I)
+
+
 def _clip(s: Any, n: int) -> str:
     s = re.sub(r"\s+", " ", str(s or "")).strip()
     return s if len(s) <= n else s[: n - 1] + "…"
@@ -80,7 +83,12 @@ def _ts(payload: Dict, event: Dict) -> float:
 
 
 def _item_id(toolkit: str, trigger: str, payload: Dict) -> str:
-    raw = _first(payload, _ID_KEYS, depth=1) or json.dumps(payload, sort_keys=True, default=str)[:500]
+    everything = json.dumps(payload, sort_keys=True, default=str)
+    raw = _first(payload, _ID_KEYS, depth=1) or everything[:500]
+    if _CHANGE.search(trigger):  # the same thing can change more than once; each change is news
+        raw = f"{raw}:{hashlib.sha1(everything.encode()).hexdigest()}"
+    elif payload.get("start_time") or payload.get("start"):
+        raw = f"{raw}:{json.dumps(payload.get('start_time') or payload.get('start'), sort_keys=True, default=str)}"
     return hashlib.sha1(f"{toolkit}:{trigger}:{raw}".encode()).hexdigest()[:16]
 
 

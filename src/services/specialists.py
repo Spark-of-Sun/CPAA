@@ -89,7 +89,7 @@ def make_specialists(user_id: str, model: Any, index: ToolIndex, context: str, g
 
     def run(kind: str, request: str, tools: list, ctx: ToolContext) -> str:
         held_before = len(guard.held)
-        print(f"🤝 {kind} agent started")
+        print(f"{kind} agent started")
         agent = Agent(
             model=model,
             system_prompt=f"{_COMMON}{PROMPTS[kind]}\n{context}\n\nRECENT CONVERSATION (for context)\n{_recent_text(ctx.agent.messages)}",
@@ -100,7 +100,7 @@ def make_specialists(user_id: str, model: Any, index: ToolIndex, context: str, g
             guard.add_usage(response.metrics.accumulated_usage)
             report = str(response).strip()
         except Exception as e:
-            print(f"❌ {kind} agent failed: {type(e).__name__} {str(e)[:200]}")
+            print(f"ERROR: {kind} agent failed: {type(e).__name__} {str(e)[:200]}")
             report = "The specialist failed before finishing. Tell the user this part didn't work and to try again."
         if len(guard.held) > held_before:  # say so in code, whatever the specialist wrote
             report = f"{action_guard.HELD_MESSAGE}\n\nSpecialist's note: {report}"

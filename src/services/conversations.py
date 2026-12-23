@@ -24,7 +24,7 @@ async def record(user_id: str, user_text: str, reply: str):
             s.add(ConversationMessage(user_id=user_id, role="assistant", content=seal(reply), created_at=now))
             await s.commit()
     except Exception as e:
-        print(f"⚠️ Conversation not saved: {type(e).__name__}")
+        print(f"WARNING: Conversation not saved: {type(e).__name__}")
 
 
 async def list_messages(user_id: str, limit: int = 50, before_id: Optional[int] = None) -> List[Dict]:

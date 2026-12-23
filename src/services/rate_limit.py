@@ -22,7 +22,7 @@ async def hit(key: str, limit: int, window: int = 60) -> bool:
             count, _ = await p.execute()
         return count <= limit
     except Exception as e:
-        print(f"⚠️ Rate limit check skipped: {type(e).__name__}")
+        print(f"WARNING: Rate limit check skipped: {type(e).__name__}")
         return True
 
 

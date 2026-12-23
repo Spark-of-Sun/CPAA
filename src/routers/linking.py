@@ -1,7 +1,7 @@
 """WhatsApp linking: a code sent to WhatsApp and typed on the dashboard, or the other way round."""
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from src.services.whatsapp_linking import whatsapp_linking
+from src.services.whatsapp_linking import LinkingError, whatsapp_linking
 from src.services.agent_manager import agent_manager
 from src.routers.auth import get_current_user_dep
 from src.services import audit
@@ -88,11 +88,14 @@ async def verify_otp(request: VerifyOTPRequest, user: dict = Depends(get_current
     if not await hit(f"otpverify:{auth0_user_id}", 15, window=3600):  # guesses, not requests
         raise HTTPException(status_code=429, detail="Too many attempts. Try again in an hour.")
     
-    result = await whatsapp_linking.verify_otp(
-        auth0_user_id=auth0_user_id,
-        phone_number=whatsapp_linking.normalize_phone(request.phone_number),
-        code=request.code
-    )
+    try:
+        result = await whatsapp_linking.verify_otp(
+            auth0_user_id=auth0_user_id,
+            phone_number=whatsapp_linking.normalize_phone(request.phone_number),
+            code=request.code
+        )
+    except LinkingError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -113,7 +116,10 @@ async def unlink(user: dict = Depends(get_current_user_dep)):
     """Unlink WhatsApp"""
     auth0_user_id = user.get("sub")
     
-    success = await whatsapp_linking.unlink(auth0_user_id)
+    try:
+        success = await whatsapp_linking.unlink(auth0_user_id)
+    except LinkingError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     if not success:
         raise HTTPException(status_code=404, detail="No WhatsApp linked")
     
@@ -152,7 +158,10 @@ async def handle_linking_message(phone_number: str, message: str) -> str | None:
         if not await hit(f"linktry:{phone_number}", 5, window=3600):
             return "⏳ Too many codes tried. Please wait an hour and try again."
         # Try to verify as a dashboard-generated code
-        result = await whatsapp_linking.verify_phone_code(phone_number, text)
+        try:
+            result = await whatsapp_linking.verify_phone_code(phone_number, text)
+        except LinkingError as e:
+            return f"❌ {e}"
         if result.get("success"):
             await audit.record(result["auth0_user_id"], "whatsapp.link")
             return "✅ Your WhatsApp is now linked! You can now use all your connected tools."
@@ -167,7 +176,10 @@ async def handle_linking_message(phone_number: str, message: str) -> str | None:
         if not auth0_user_id:
             return "⚠️ Your WhatsApp is not linked to any account."
         
-        success = await whatsapp_linking.unlink(auth0_user_id)
+        try:
+            success = await whatsapp_linking.unlink(auth0_user_id)
+        except LinkingError:
+            success = False
         if success:
             await agent_manager.clear_session(auth0_user_id)
             await audit.record(auth0_user_id, "whatsapp.unlink")

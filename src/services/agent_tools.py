@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from strands import tool
 
-from src.services import availability, conversations, knowledge
+from src.services import availability, conversations, integration_requests, knowledge
 from src.services.memory_service import memory_service
 
 
@@ -67,18 +67,58 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
             text: The fact to save, or what to search for.
             memory_id: For forget: the id from search.
         """
-        if not memory_service.client:
-            return "Memory is not available."
+        try:
+            if not call(memory_service.ready()):
+                return "Memory is not available."
+        except Exception:
+            return "Memory isn't responding right now. Nothing was changed."
         if action == "save" and text:
             return "Saved." if call(memory_service.store_memory(user_id, text)) is not None else "Could not save."
         if action == "search" and text:
             rows = call(memory_service.search_memories(user_id, text, 6))
             return "\n".join(f"[{m.get('id')}] {str(m.get('memory') or m.get('text'))[:300]}" for m in rows) or "Nothing saved about that."
         if action == "forget" and memory_id:
-            return "Forgotten." if call(memory_service.delete_memory(memory_id, user_id)) else "No such memory."
+            try:
+                return "Forgotten." if call(memory_service.delete_memory(memory_id, user_id)) else "No such memory."
+            except Exception:
+                return "Memory isn't responding right now. Nothing was forgotten."
         return "Use action save or search with text, or forget with memory_id."
 
-    return [search_chat_history, search_knowledge, save_knowledge, memory]
+    @tool
+    def connect_app(app: str) -> str:
+        """Connect another app the user names. Returns a sign-in link to give them.
+
+        Args:
+            app: Name of the app, e.g. Spotify.
+        """
+        from src.routers.tools import connect_callback_url
+        from src.services import app_catalog
+        from src.services.composio_service import composio_service
+
+        catalog = call(composio_service.catalog())
+        if not catalog:
+            return "The list of apps can't be loaded right now. Ask the user to try again in a few minutes."
+        found = app_catalog.search(catalog, app)[:5]
+        if not found:
+            call(integration_requests.create(user_id, app, source="whatsapp"))
+            return f"{app} can't be connected yet. The request was passed on to the CPAA team; tell the user."
+        plain = app_catalog.plain
+        if plain(found[0]["name"]) != plain(app) and plain(found[0]["slug"]) != plain(app) and len(found) > 1:
+            return "Ask which one they mean: " + ", ".join(a["name"] for a in found)
+        chosen = found[0]
+        if chosen["slug"] in call(composio_service.connected_apps(user_id, only_active=True)):
+            return f"{chosen['name']} is already connected."
+        if chosen["access"] == "request":
+            call(integration_requests.create(user_id, chosen["name"], source="whatsapp"))
+            return f"{chosen['name']} is available on request. The request was passed on to the CPAA team; tell the user."
+        res = call(composio_service.initiate_connection(user_id, chosen["slug"], connect_callback_url()))
+        if res.get("connected"):
+            return f"{chosen['name']} is connected and ready."
+        if res.get("error"):
+            return res["error"]
+        return f"Give the user this link to sign in to {chosen['name']}, and say they can use it right after: {res['redirect_url']}"
+
+    return [search_chat_history, search_knowledge, save_knowledge, memory, connect_app]
 
 
 _LOCAL_CUES = {
@@ -86,6 +126,7 @@ _LOCAL_CUES = {
     ("add_task", "list_tasks", "update_task"): r"\b(tasks?|to-?dos?|remind\w*|due|deadlines?|pending|action items?|finish\w*|complet\w*|done with|(mark|is|are) .{0,40}done|have to do|need to do|on my (list|plate))\b",
     ("search_chat_history",): r"\b(earlier|previous\w*|last (week|month|time)|before|we (talked|discussed|spoke)|(did|had) i (ask|tell|say)|you (said|told)|i (told|asked) you|chat history)\b",
     ("save_knowledge",): r"\b(save|note|keep|store|write down|knowledge)\b",
+    ("connect_app",): r"\b(connect|integrate|link)\b",
     ("check_availability",): r"\b(free|available|availability|busy|slot|when can)\b",
 }
 
