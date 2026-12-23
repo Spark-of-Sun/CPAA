@@ -1,5 +1,4 @@
 
-version: "3.8"
 
 services:
   redis:
@@ -10,7 +9,7 @@ services:
     restart: unless-stopped
     command: >
       redis-server
-      --maxmemory 128mb
+      --maxmemory 64mb
       --maxmemory-policy allkeys-lru
       --appendonly no
       --save ""
