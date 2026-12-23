@@ -13,6 +13,7 @@ is called **Kai**.
 |---|---|
 | This file | What it does, how it works, running it locally |
 | [DEPLOY.md](DEPLOY.md) | Installing and updating it on a server |
+| [DEPLOY_DOMAIN.md](DEPLOY_DOMAIN.md) | Putting it on a domain with Cloudflare Tunnel |
 | [migration_to_new_server.md](migration_to_new_server.md) | Moving a running installation to another server |
 | [deploy/aws](deploy/aws/README.md) | Optional: scaled AWS setup with Terraform |
 | [deploy/aws-standby](deploy/aws-standby/README.md) | Optional: standby login and alert route, off by default |
