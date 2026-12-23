@@ -59,8 +59,7 @@ cd ~/CPAA
 
 GitHub asks for your username and a personal access token, not your password.
 
-**Another domain?** Change it in `docker-compose.yml` (`FRONTEND_URL`, which overrides `.env`) and
-`docker/nginx.conf` (`server_name`).
+**Another domain?** Set it as shown in [DEPLOY_DOMAIN.md, step 2](DEPLOY_DOMAIN.md#2-tell-cpaa-its-address).
 
 ## 4. Settings
 
@@ -169,19 +168,12 @@ curl -s http://localhost/api/health/details  # "status":"ok"
 
 ## 6. Public address
 
-1. In Cloudflare DNS, delete any old record for the host name.
-2. Zero Trust, Networks, Tunnels: create a *Cloudflared* tunnel and copy its token.
-3. On the server (use the `arm64` package on ARM):
+Follow [DEPLOY_DOMAIN.md](DEPLOY_DOMAIN.md), steps 1 to 6. It connects your domain through a Cloudflare Tunnel, with
+HTTPS and without opening any port. Then check from your own computer:
 
-   ```bash
-   curl -L -o cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-   sudo dpkg -i cloudflared.deb
-   sudo cloudflared service install <TUNNEL_TOKEN>
-   ```
-
-4. Add a public hostname: your domain, service **HTTP**, URL `localhost:80`.
-5. Set the minimum TLS version you want under SSL/TLS, Edge Certificates.
-6. From your own computer: `curl https://cpaa.example.com/api/health`
+```bash
+curl https://cpaa.example.com/api/health
+```
 
 ## 7. Connect the services
 
@@ -279,7 +271,7 @@ ssh -L 3001:localhost:3001 -L 5601:localhost:5601 <user>@<server>
 | Bedrock access denied | Model not enabled in that region, or the IAM permission is missing |
 | Model "no longer available" (404) | Change `MODEL_ID` |
 | Login loop or redirect error | Auth0 URLs don't match the domain exactly |
-| Cloudflare 502 or 1033 | Tunnel not running, or its URL isn't `localhost:80` |
+| Anything about the address, certificate or tunnel | See [DEPLOY_DOMAIN.md, step 10](DEPLOY_DOMAIN.md#10-problems) |
 | Build `Killed` | Not enough memory: add swap or use a larger server while building |
 | `permission denied … docker.sock` | Log out completely and back in |
 | Changed `FRONTEND_URL` has no effect | `docker-compose.yml` overrides it |

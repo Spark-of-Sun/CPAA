@@ -110,13 +110,13 @@ archive on both servers afterwards, because it contains private messages.
 docker compose run --rm backend alembic upgrade head
 docker compose up -d
 curl -s http://localhost/api/health/details                 # "status":"ok"
-sudo cloudflared service install <TUNNEL_TOKEN>             # after installing cloudflared, DEPLOY.md step 6
+sudo cloudflared service install <TUNNEL_TOKEN>             # after installing cloudflared, DEPLOY_DOMAIN.md step 4
 ```
 
 Use the same tunnel token and the public hostname keeps working. With the same domain, Auth0, WhatsApp and
 Composio need no changes.
 
-**New domain as well?** Also do the domain part of step 3 and all of steps 6 and 7 in DEPLOY.md.
+**New domain as well?** Also follow [DEPLOY_DOMAIN.md](DEPLOY_DOMAIN.md).
 
 ## 5. Check
 
