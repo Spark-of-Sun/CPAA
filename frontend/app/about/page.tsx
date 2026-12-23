@@ -15,7 +15,7 @@ export default function AboutPage() {
       shortRole: "Backend Lead",
       badgeClass: "bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/20",
       role: "Backend Architecture & Agent Loop",
-      desc: "Architected the asynchronous FastAPI execution loop, multi-agent dispatch pipeline, and PostgreSQL state persistence.",
+      desc: "Architected the asynchronous FastAPI execution loop, agent and tool-routing pipeline, and PostgreSQL state persistence.",
       skills: ["FastAPI", "Agent Loop", "Tool Dispatch", "PostgreSQL"]
     },
     {
@@ -54,8 +54,8 @@ export default function AboutPage() {
       shortRole: "Security & QA",
       badgeClass: "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20",
       role: "Security Engineering & Testing",
-      desc: "Implemented AWS KMS envelope encryption for OAuth tokens, strict prompt/SQL injection filters, and cross-tenant isolation tests.",
-      skills: ["AWS KMS", "AES-256", "Pen-Testing", "Sanitization"]
+      desc: "Worked on access control, approval of sensitive actions, webhook signatures and data isolation between users.",
+      skills: ["Access Control", "Webhook Signing", "Encryption", "Audit Logging"]
     }
   ];
 
@@ -78,7 +78,7 @@ export default function AboutPage() {
     {
       icon: ShieldCheck,
       title: "Security & Zero Retention",
-      desc: "AES-256 token encryption via AWS KMS, strict input sanitization, and session-scoped isolated contexts."
+      desc: "Signed webhooks, encrypted chat history, approval before sensitive actions, and separate data for every user."
     }
   ];
 

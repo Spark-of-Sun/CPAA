@@ -1,0 +1,425 @@
+"""Approval gate for agent actions that reach other people or destroy data.
+
+The check is in code, not in the prompt, so text inside an email or document can't
+talk the model past it:
+  1. Before each tool call, needs_approval() decides. A risky call is cancelled and held.
+  2. The user is shown the exact held arguments, rendered here rather than by the model.
+     Creating a calendar event also triggers a clash check (availability.py).
+  3. "yes" runs exactly those arguments (AgentManager._execute_approved). Any other
+     message drops the held action.
+"""
+import json
+import re
+import time
+from typing import Any, Callable, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+from strands.hooks import AfterToolCallEvent, BeforeToolCallEvent
+
+from strands.tools.tools import PythonAgentTool
+
+from src.services import availability, metrics
+from src.services.redis_client import redis_client
+from src.services.token_saver import compact_result
+from src.services.triggers import crypto
+
+PENDING_TTL = 15 * 60
+NOTE_TTL = 60 * 60
+
+# Tools that run inside CPAA and only touch the user's own memories and tasks
+LOCAL_TOOLS = {"memory", "find_tools", "add_task", "list_tasks", "update_task",
+               "search_chat_history", "search_knowledge", "save_knowledge", "check_availability",
+               "ask_email_agent", "ask_calendar_agent", "ask_conflict_agent", "ask_extraction_agent", "ask_workspace_agent"}
+
+_READ_FIRST = {"GET", "GETS", "LIST", "LISTS", "FETCH", "FETCHES", "SEARCH", "SEARCHES", "FIND", "FINDS",
+               "RETRIEVE", "RETRIEVES", "QUERY", "READ", "EXPORT", "DOWNLOAD", "CHECK", "COUNT", "LOOKUP"}
+_RISKY = re.compile(r"^(SEND|ARCHIV|REPL(Y|IES)|FORWARD|DELET|REMOV|TRASH|CLEAR|EMPTY|INVIT|SHAR(E|ING)|UNSHARE|POST|"
+                    r"PUBLISH|CANCEL|PERMISSION|TRANSFER|WIPE|PURGE|REVOKE|EXECUTE|RUN)")
+_PEOPLE_KEY = re.compile(r"attendee|invitee|guest|participant|recipient", re.I)
+
+HELD = "HELD"
+HELD_MESSAGE = (
+    "HELD FOR APPROVAL: not done yet. The system now shows the user the details and asks yes or no. Don't call it again, "
+    "say it was done, or ask for approval yourself. Finish anything else that doesn't depend on it. If it refers to an item "
+    "only by ID, say in one line what that item is. If there is nothing else to say, reply with exactly: " + HELD
+)
+
+_YES = {"yes", "y", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved",
+        "go ahead", "do it", "send it", "send", "yes send it", "yes please", "yes go ahead", "yes do it", "haan", "ha"}
+_NO = {"no", "n", "nope", "nah", "cancel", "cancel it", "stop", "don't", "dont", "don't send", "dont send",
+       "don't send it", "dont send it", "no thanks", "nahi"}
+
+
+_EMPTY = {"", "none", "null", "true", "false", "[]", "{}"}  # not an actual person
+
+
+def _has_people(value: Any) -> bool:
+    """True if any attendee/invitee/recipient-like argument is filled in."""
+    if isinstance(value, dict):
+        return any((_PEOPLE_KEY.search(str(k)) and str(v).lower() not in _EMPTY) or _has_people(v)
+                   for k, v in value.items())
+    if isinstance(value, list):
+        return any(_has_people(v) for v in value)
+    return False
+
+
+def needs_approval(name: str, args: Dict) -> bool:
+    if name in LOCAL_TOOLS:
+        return False
+    words = name.upper().split("_")
+    if words[0] == "COMPOSIO":  # helper tools; some of them can run any other tool
+        return any(w in ("EXECUTE", "BASH", "WORKBENCH", "REMOTE", "MANAGE") for w in words)
+    words = words[1:]
+    if words and words[0] in _READ_FIRST:
+        return False
+    if any(_RISKY.match(w) for w in words):
+        return True
+    if words and words[-1] == "LIST":  # GOOGLECALENDAR_EVENTS_LIST
+        return False
+    if ("MESSAGE" in words or "COMMENT" in words) and any(w in ("CREATE", "ADD", "SCHEDULE") for w in words):
+        return True
+    if "DRAFT" in words:  # saving a draft reaches nobody (SEND_DRAFT is caught above)
+        return False
+    return _has_people(args)
+
+
+def _fix_newlines(value: Any) -> Any:
+    """Some models double-escape line breaks, which would put a literal \\n in an email."""
+    if isinstance(value, dict):
+        return {k: _fix_newlines(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fix_newlines(v) for v in value]
+    if isinstance(value, str) and "\n" not in value:
+        return value.replace("\\r\\n", "\n").replace("\\n", "\n")
+    return value
+
+
+_EVENT_TOOLS = {"GOOGLECALENDAR_CREATE_EVENT", "ZOOM_CREATE_A_MEETING"}
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _emails(text: str) -> set:
+    return {e.lower().rstrip(".") for e in _EMAIL.findall(text)}
+
+
+def _people(args: Any) -> set:
+    """Addresses in attendee/recipient-like arguments only"""
+    if isinstance(args, dict):
+        return set().union(*[_emails(str(v)) if _PEOPLE_KEY.search(str(k)) else _people(v) for k, v in args.items()], set())
+    if isinstance(args, list):
+        return set().union(*[_people(v) for v in args], set())
+    return set()
+
+
+_CLAIM = re.compile(r"\b(sent|booked|scheduled|created|deleted|cancell?ed|removed|invited|shared|done|set up)\b", re.I)
+_NOT_A_CLAIM = re.compile(r"\bnot\b|n't|\bunable\b|\bbusy\b|clash|conflict|\btaken\b|approv|confirm|waiting|pending|\bonce\b|\bready\b", re.I)
+
+
+def claims_done(text: str) -> bool:
+    return bool(_CLAIM.search(text)) and not _NOT_A_CLAIM.search(text)
+
+
+def is_internal(text: str) -> bool:
+    """Tool instructions meant for the model, repeated in its reply"""
+    return any(k in text for k in ("HELD FOR APPROVAL", "NOT BOOKED:", "ALREADY DONE:"))
+
+
+def is_read_only(name: str) -> bool:
+    words = name.upper().split("_")
+    if words[0] == "COMPOSIO":
+        return False
+    words = words[1:]
+    return bool(words) and (words[0] in _READ_FIRST or (words[-1] == "LIST" and not any(_RISKY.match(w) for w in words)))
+
+
+class ToolResultCache:
+    """Answers a repeated read-only call from memory for a short time. Any write by the
+    same user empties their cache, so a change is always visible straight away."""
+    TTL = 60
+    MAX_ENTRIES = 50
+    MAX_CHARS = 100_000
+
+    def __init__(self):
+        self._users: Dict[str, Dict[str, tuple]] = {}
+        self._versions: Dict[str, Optional[str]] = {}
+
+    @staticmethod
+    def _key(name: str, args: Any) -> str:
+        return name + json.dumps(args, sort_keys=True, default=str)
+
+    def get(self, user_id: str, name: str, args: Any) -> Optional[list]:
+        hit = self._users.get(user_id, {}).get(self._key(name, args))
+        return hit[1] if hit and time.time() - hit[0] < self.TTL else None
+
+    def put(self, user_id: str, name: str, args: Any, result: Dict):
+        if len(result_text(result)) > self.MAX_CHARS:
+            return
+        mine = self._users.setdefault(user_id, {})
+        now = time.time()
+        for k in [k for k, v in mine.items() if now - v[0] >= self.TTL]:
+            del mine[k]
+        if len(mine) < self.MAX_ENTRIES:
+            mine[self._key(name, args)] = (now, result.get("content") or [])
+
+    def clear(self, user_id: str):
+        self._users.pop(user_id, None)
+
+    def sync(self, user_id: str, version: Optional[str]):
+        """Drop this server's copy if another one has written something since."""
+        if self._versions.get(user_id) != version:
+            self.clear(user_id)
+            self._versions[user_id] = version
+
+
+result_cache = ToolResultCache()
+
+
+class ActionGuard:
+    """Strands hook provider for one agent run."""
+
+    def __init__(self, user_id: str, tz: ZoneInfo, message: str = "", already_done: Optional[List[Dict]] = None):
+        self.user_id, self.tz, self.message = user_id, tz, message
+        self.already_done = already_done or []  # approved actions that ran just before this turn
+        self.clash_text = ""                    # what to tell the user if a booking was stopped
+        self._asked_about_people = False
+        self.free_slots: Optional[Callable[[Dict], str]] = None  # set when Google Calendar is connected
+        self._cached: set = set()
+        self.used: List[str] = []   # app tools called or held, for follow-ups
+        self.usage: Dict[str, int] = {}
+        self._clashes: Dict[str, float] = {}
+        self._told: Dict[str, float] = {}  # clashes the user already knows about
+        self._wrote = False
+        self.held: List[Dict] = []     # {"tool", "mcp_name", "args"}
+        self.actions: List[Dict] = []  # {"tool", "outcome"} for the audit log
+
+    def register_hooks(self, registry, **kwargs):
+        registry.add_callback(BeforeToolCallEvent, self._before)
+        registry.add_callback(AfterToolCallEvent, self._after)
+
+    def add_usage(self, usage: Dict):
+        for k, v in dict(usage or {}).items():
+            if isinstance(v, int):
+                self.usage[k] = self.usage.get(k, 0) + v
+        self.usage["runs"] = self.usage.get("runs", 0) + 1
+
+    def report_usage(self):
+        u = self.usage
+        if not u.get("inputTokens"):
+            return
+        cached = u.get("cacheReadInputTokens", 0)
+        for kind, n in (("input", u["inputTokens"]), ("output", u.get("outputTokens", 0)), ("cached", cached)):
+            metrics.TOKENS.labels(kind).inc(n)
+        metrics.TOKENS_PER_REPLY.observe(u["inputTokens"])
+        print(f"🪙 {u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else ""))
+
+    def _before(self, event: BeforeToolCallEvent):
+        name = event.tool_use.get("name", "")
+        self.used.append(name)
+        args = event.tool_use.get("input") or {}
+        if not isinstance(args, dict):
+            args = {"input": args}
+        if is_read_only(name):
+            self._from_cache(event, name, args)
+            return
+        if any(d["tool"] == name and _people(d["args"]) == _people(args) for d in self.already_done):
+            event.cancel_tool = "ALREADY DONE: this was just carried out after the user approved it. Don't repeat it."
+            return
+        if name.upper() in _EVENT_TOOLS and not self._asked_about_people:
+            missing = sorted(_emails(f"{self.message} {args}") - _people(args))
+            if missing:
+                self._asked_about_people = True
+                event.cancel_tool = (f"NOT BOOKED: {', '.join(missing)} would not be invited, because they are not in this call's "
+                                     "attendee list. If they should attend, call this tool again with them as attendees. If the user "
+                                     "clearly doesn't want them invited, call it again unchanged.")
+                return
+        note = ""
+        if name.upper() == "GOOGLECALENDAR_CREATE_EVENT" and self.free_slots:
+            clash, note = self._check_slot(args)
+            if clash:
+                event.cancel_tool = clash
+                return
+        if not needs_approval(name, args):
+            return
+        args = _fix_newlines(args)
+        event.cancel_tool = HELD_MESSAGE
+        entry = {"tool": name, "args": args, "note": note,
+                 "mcp_name": getattr(getattr(event.selected_tool, "mcp_tool", None), "name", name)}
+        if entry not in self.held:
+            self.held.append(entry)
+
+    def _after(self, event: AfterToolCallEvent):
+        name = event.tool_use.get("name", "")
+        if name in LOCAL_TOOLS or event.cancel_message or event.retry:
+            return
+        failed = result_failed(event.result)
+        event.result = compact_result(event.result)
+        metrics.TOOL_CALLS.labels(name.split("_")[0].lower(), "failed" if failed else "success").inc()
+        if is_read_only(name):
+            if event.tool_use.get("toolUseId") in self._cached:
+                return  # nothing was really called
+            if not failed:
+                result_cache.put(self.user_id, name, event.tool_use.get("input") or {}, event.result)
+        else:
+            result_cache.clear(self.user_id)
+            self._wrote = True
+        self.actions.append({"tool": name, "outcome": "failed" if failed else "success"})
+
+    def _from_cache(self, event: BeforeToolCallEvent, name: str, args: Dict):
+        content = result_cache.get(self.user_id, name, args)
+        metrics.TOOL_CACHE.labels("hit" if content is not None else "miss").inc()
+        if content is None or event.selected_tool is None:
+            return
+        self._cached.add(event.tool_use.get("toolUseId"))
+        event.selected_tool = PythonAgentTool(
+            name, event.selected_tool.tool_spec,
+            lambda tool_use, **_: {"toolUseId": tool_use["toolUseId"], "status": "success", "content": content})
+
+    def _check_slot(self, args: Dict) -> tuple:
+        """(reason not to book, note for the approval message)"""
+        slot = availability.event_slot(args, self.tz)
+        if not slot:
+            return "", ""
+        res = availability.check(self.free_slots, slot, availability.people(args), self.tz)
+        key = slot[0].isoformat()
+        if res["busy"] and key not in self._told:
+            self._clashes[key] = time.time()
+            self.clash_text = availability.for_user(res, slot)
+            return ("NOT BOOKED: " + availability.describe(res, slot) + " Tell the user, offer the free times, and ask which "
+                    "they want. If they still want the original time, call this tool again with it."), ""
+        notes = []
+        if res["busy"]:
+            notes.append(f"clashes for {availability.names(res['busy'])}")
+        others = [u for u in res["unknown"] if u != "primary"]
+        if others:
+            notes.append(f"couldn't see the calendar of {', '.join(others)}")
+        return "", "; ".join(notes)
+
+    # Shared through Redis, because the user's next message may reach another server
+
+    async def begin(self):
+        try:
+            await redis_client._ensure_connected()
+            told, version = await redis_client.client.mget(f"act:{self.user_id}:clashes", f"act:{self.user_id}:writes")
+            self._told = json.loads(told) if told else {}
+            result_cache.sync(self.user_id, version)
+        except Exception as e:
+            print(f"⚠️ Could not load action state: {type(e).__name__}")
+
+    async def finish(self):
+        """Clashes found now may be overridden from the user's next message on, not by the model."""
+        try:
+            await redis_client._ensure_connected()
+            if self._clashes:
+                await redis_client.client.set(f"act:{self.user_id}:clashes", json.dumps({**self._told, **self._clashes}), ex=PENDING_TTL)
+            if self._wrote:
+                await note_write(self.user_id)
+        except Exception as e:
+            print(f"⚠️ Could not save action state: {type(e).__name__}")
+
+
+async def note_write(user_id: str):
+    """Something was changed: cached results are outdated on every server."""
+    result_cache.clear(user_id)
+    await redis_client._ensure_connected()
+    version = await redis_client.client.incr(f"act:{user_id}:writes")
+    await redis_client.client.expire(f"act:{user_id}:writes", 24 * 3600)
+    result_cache.sync(user_id, str(version))
+
+
+def result_text(result: Any) -> str:
+    parts = []
+    for block in (result or {}).get("content") or []:
+        if isinstance(block, dict):
+            parts.append(block["text"] if "text" in block else json.dumps(block.get("json", ""), default=str))
+    return "\n".join(parts)
+
+
+def result_failed(result: Any) -> bool:
+    """Composio reports many failures as a normal result containing "successful": false."""
+    if not isinstance(result, dict) or result.get("status") == "error":
+        return True
+    return bool(re.search(r'"successful"\s*:\s*false', result_text(result)[:20000], re.I))
+
+
+# ── what the user sees ──────────────────────────────────────────────────────
+
+def title_of(tool: str) -> str:
+    app, _, action = tool.partition("_")
+    names = {"GOOGLECALENDAR": "Google Calendar", "GOOGLEDRIVE": "Google Drive", "GMAIL": "Gmail"}
+    return f"{names.get(app.upper(), app.title())}: {action.replace('_', ' ').lower()}"
+
+
+def _show(value: Any) -> str:
+    if isinstance(value, list) and all(not isinstance(v, (dict, list)) for v in value):
+        return ", ".join(map(str, value))
+    return json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (dict, list)) else str(value)
+
+
+def render(held: List[Dict]) -> str:
+    """Every filled-in argument is shown, so nothing (a bcc, an extra attendee) goes unseen."""
+    out = []
+    for n, h in enumerate(held, 1):
+        head = f"*{n}. {title_of(h['tool'])}*" if len(held) > 1 else f"*{title_of(h['tool'])}*"
+        lines = [head]
+        for k, v in h["args"].items():
+            if v in (None, "", [], {}) or (k == "user_id" and v == "me"):
+                continue
+            lines.append(f"{k.replace('_', ' ').strip().capitalize()}: {_show(v)}")
+        if h.get("note"):
+            lines.append(f"⚠️ {h['note'][0].upper()}{h['note'][1:]}")
+        out.append("\n".join(lines))
+    ask = "Reply *yes* to do all of these, or *no* to cancel." if len(held) > 1 else "Reply *yes* to go ahead, or *no* to cancel."
+    return "✋ Please confirm:\n\n" + "\n\n".join(out) + f"\n\n{ask}"
+
+
+def parse_answer(text: str) -> Optional[str]:
+    """'yes', 'no', or None for anything else. 👍 is not a yes: daily summaries ask for it."""
+    t = re.sub(r"[.!,\s]+", " ", (text or "").lower().replace("’", "'")).strip()
+    return "yes" if t in _YES else "no" if t in _NO else None
+
+
+# ── storage between the question and the answer ─────────────────────────────
+
+def _dump(obj: Any) -> str:
+    return crypto.encrypt(obj) if crypto.has_key() else json.dumps(obj, default=str)
+
+
+def _load(raw: Optional[str]) -> Any:
+    if not raw:
+        return None
+    if crypto.has_key():
+        return crypto.decrypt(raw)
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return None
+
+
+async def save_pending(user_id: str, held: List[Dict]):
+    await redis_client._ensure_connected()
+    await redis_client.client.set(f"act:{user_id}:pending", _dump(held), ex=PENDING_TTL)
+
+
+async def take_pending(user_id: str) -> List[Dict]:
+    """Read and remove in one step, so a held action can run at most once."""
+    await redis_client._ensure_connected()
+    async with redis_client.client.pipeline(transaction=True) as p:
+        p.get(f"act:{user_id}:pending")
+        p.delete(f"act:{user_id}:pending")
+        raw, _ = await p.execute()
+    return _load(raw) or []
+
+
+async def set_note(user_id: str, note: str):
+    """Something the model should know on its next turn (e.g. the user cancelled)."""
+    await redis_client._ensure_connected()
+    await redis_client.client.set(f"act:{user_id}:note", _dump(note), ex=NOTE_TTL)
+
+
+async def take_note(user_id: str) -> str:
+    await redis_client._ensure_connected()
+    async with redis_client.client.pipeline(transaction=True) as p:
+        p.get(f"act:{user_id}:note")
+        p.delete(f"act:{user_id}:note")
+        raw, _ = await p.execute()
+    return _load(raw) or ""

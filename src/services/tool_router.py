@@ -1,287 +1,329 @@
-"""
-tool_router.py  --  send the model only the tools a message actually needs.
+"""Chooses the few tools a message needs, however many apps are connected.
 
-Why: every model call carries the full JSON schema of every tool it is given.
-All connected toolkits together are ~320,000 tokens; a whole toolkit like
-Google Calendar is ~32,000. Most requests need one or two tools.
+  1. Only apps this user has connected are considered.
+  2. Apps: named in the message ("jira"), implied by a keyword ("email" -> Gmail), or, if
+     neither, the best match among all connected tools.
+  3. Tools inside those apps: hand-written rules for the common apps, search ranking for the
+     rest. At most MAX_TOOLS and TOOL_TOKENS per call.
+  4. Follow-ups ("yes, make it 4pm") name no app: the tools used last time come along.
+  5. find_tools is always there. The model calls it when something is missing, and the best
+     matches among all the user's tools become callable on its next step.
 
-How it decides (per message):
-  1. Toolkit: a toolkit is relevant when the message contains one of its
-     TOOLKIT_KEYWORDS (or the toolkit's own name, e.g. "slack", "notion").
-  2. Action rules (option 2): inside a relevant toolkit, ACTION_RULES map verbs
-     like "create", "reschedule", "reply" to the few tools that do that job.
-     If no rule matches, the toolkit's small CORE set is sent instead.
-     Toolkits without rules (Slack, Jira, Notion, ...) get their top-ranked
-     tools for the message (see _rank) instead of all of them.
-  3. find_tools fallback (option 1): a tiny local tool is always included. The
-     model calls it with a description ("slack send message") when it needs a
-     tool that wasn't loaded; it searches ALL the user's tools and registers the
-     best matches on the running agent, so they are callable on the next step.
-  4. Follow-ups: tools sent or found stay on for STICKY_SECONDS, so
-     "yes, send it" still has GMAIL_SEND_EMAIL.
-
-Turn routing off with the env var  TOOL_ROUTING=off  (sends every tool).
+TOOL_ROUTING=off sends every tool (debugging only).
 """
 import json
+import math
 import os
 import re
 import time
+from collections import Counter
+from typing import Dict, Iterable, List, Optional, Set
 
-from strands import tool, ToolContext
+from strands import ToolContext, tool
 
-# toolkit prefix (first word of the tool name) -> trigger words.
-# Matching is "word starts with", so "email" also matches "emails".
+MAX_TOOLS = int(os.getenv("MAX_TOOLS_PER_CALL", "6"))
+TOOL_TOKENS = int(os.getenv("MAX_TOOL_TOKENS", "2500"))
+FIND_TOOLS_LIMIT = 4
+MAX_APPS = 4
+STICKY_SECONDS = 10 * 60
+MIN_IMPLIED_SCORE = 2.0  # how well a message must match a tool when it names no app
+
+# Words that mean an app without naming it. "email" also matches "emails".
 TOOLKIT_KEYWORDS = {
-    "GMAIL": ["email", "e-mail", "mail", "gmail", "inbox", "draft", "unread", "reply", "forward"],
-    "GOOGLECALENDAR": ["calendar", "schedule", "event", "meeting", "appointment",
-                       "remind", "agenda", "free slot", "free time", "busy", "invite",
-                       "reschedule", "postpone"],
-    "GOOGLEDRIVE": ["drive", "file", "folder", "document", "doc", "sheet", "slides", "pdf"],
-    "ZOOM": ["zoom", "video call", "recording", "transcript"],
+    "GMAIL": ["email", "e-mail", "mail", "inbox", "unread"],
+    "GOOGLECALENDAR": ["calendar", "schedule", "event", "meeting", "appointment", "agenda", "free slot", "free time",
+                       "busy", "reschedule", "postpone"],
+    "GOOGLEDRIVE": ["drive", "folder", "my files"],
+    "ZOOM": ["video call"],
+    "GOOGLEMEET": ["gmeet", "meet link", "meet call", "meet room"],
 }
 EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 
-# toolkit -> [(action trigger words, tool names[, WEAK])]. Every matching rule adds its
-# tools. WEAK rules (generic read words like "what", "tomorrow") only apply when no
-# other rule in that toolkit matched, so "create event tomorrow" doesn't pull list tools.
+# app -> [(action words, tools[, WEAK])]. WEAK rules only apply when no other rule of that app matched.
 WEAK = "weak"
 ACTION_RULES = {
     "GOOGLECALENDAR": [
-        (["create", "add", "schedule", "book", "set up", "setup", "new", "plan", "put"],
-         ["GOOGLECALENDAR_CREATE_EVENT"]),
-        (["list", "show", "what", "upcoming", "agenda", "today", "tomorrow", "week", "check", "any"],
-         ["GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_FIND_EVENT"], WEAK),
+        (["create", "add", "schedule", "book", "set up", "setup", "new", "plan", "put"], ["GOOGLECALENDAR_CREATE_EVENT"]),
+        (["list", "show", "what", "upcoming", "agenda", "today", "tomorrow", "week", "check", "any"], ["GOOGLECALENDAR_EVENTS_LIST"], WEAK),
         (["find", "search", "when", "look"], ["GOOGLECALENDAR_FIND_EVENT"]),
         (["update", "change", "edit", "reschedule", "move", "postpone", "shift", "rename", "extend"],
          ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_PATCH_EVENT"]),
-        (["delete", "cancel", "remove", "clear"],
-         ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_DELETE_EVENT"], WEAK),
-        (["free", "busy", "available", "availability", "slot", "open"],
-         ["GOOGLECALENDAR_FIND_FREE_SLOTS"]),
-        (["attendee", "guest", "invitee", "participant", "invite"],
-         ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_PATCH_EVENT", "GOOGLECALENDAR_REMOVE_ATTENDEE"]),
+        (["delete", "cancel", "remove", "clear"], ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_DELETE_EVENT"]),
+        (["free", "busy", "available", "availability", "slot"], ["GOOGLECALENDAR_EVENTS_LIST"]),
+        (["attendee", "guest", "invitee", "participant"], ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_PATCH_EVENT"]),
     ],
     "GMAIL": [
-        (["send", "write", "compose", "mail to", "email to", "details to", "tell"],
-         ["GMAIL_SEND_EMAIL"]),
+        (["send", "write", "compose", "mail to", "email to", "details to", "tell"], ["GMAIL_SEND_EMAIL"]),
         (["draft"], ["GMAIL_CREATE_EMAIL_DRAFT", "GMAIL_LIST_DRAFTS", "GMAIL_SEND_DRAFT"]),
         (["reply", "respond"], ["GMAIL_FETCH_EMAILS", "GMAIL_REPLY_TO_THREAD"]),
         (["forward"], ["GMAIL_FETCH_EMAILS", "GMAIL_FORWARD_MESSAGE"]),
-        (["read", "check", "inbox", "unread", "latest", "last", "recent", "new", "show",
-          "search", "find", "any", "summar"],
-         ["GMAIL_FETCH_EMAILS", "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"], WEAK),
+        (["read", "check", "inbox", "unread", "latest", "last", "recent", "new", "show", "search", "find", "any", "summar"],
+         ["GMAIL_FETCH_EMAILS"], WEAK),
         (["attachment"], ["GMAIL_FETCH_EMAILS", "GMAIL_GET_ATTACHMENT"]),
         (["delete", "trash", "remove"], ["GMAIL_FETCH_EMAILS", "GMAIL_MOVE_TO_TRASH"]),
         (["contact", "address of", "email of", "email id of"], ["GMAIL_SEARCH_PEOPLE"]),
     ],
     "ZOOM": [
         (["create", "schedule", "set up", "setup", "new", "start", "book"], ["ZOOM_CREATE_A_MEETING"]),
-        (["list", "upcoming", "show", "my meetings", "link", "details", "join", "password"],
-         ["ZOOM_LIST_MEETINGS", "ZOOM_GET_A_MEETING"]),
-        (["update", "change", "edit", "reschedule", "move", "postpone"],
-         ["ZOOM_LIST_MEETINGS", "ZOOM_UPDATE_A_MEETING"]),
+        (["list", "upcoming", "show", "my meetings", "link", "details", "join", "password"], ["ZOOM_LIST_MEETINGS", "ZOOM_GET_A_MEETING"], WEAK),
+        (["update", "change", "edit", "reschedule", "move", "postpone"], ["ZOOM_LIST_MEETINGS", "ZOOM_UPDATE_A_MEETING"]),
         (["delete", "cancel", "remove"], ["ZOOM_LIST_MEETINGS", "ZOOM_DELETE_A_MEETING"]),
-        (["recording", "transcript", "summary", "notes"],
-         ["ZOOM_LIST_ALL_RECORDINGS", "ZOOM_GET_MEETING_TRANSCRIPT", "ZOOM_GET_A_MEETING_SUMMARY"]),
+        (["recording", "transcript", "summary", "notes"], ["ZOOM_LIST_ALL_RECORDINGS", "ZOOM_GET_MEETING_TRANSCRIPT", "ZOOM_GET_A_MEETING_SUMMARY"]),
     ],
     "GOOGLEDRIVE": [
-        (["find", "search", "list", "where", "show", "look"],
-         ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_FIND_FOLDER"]),
-        (["create", "upload", "save", "write", "new", "make"],
-         ["GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_CREATE_FOLDER"]),
+        (["find", "search", "list", "where", "show", "look"], ["GOOGLEDRIVE_FIND_FILE"], WEAK),
+        (["create", "upload", "save", "write", "new", "make"], ["GOOGLEDRIVE_CREATE_FILE_FROM_TEXT", "GOOGLEDRIVE_CREATE_FOLDER"]),
         (["share", "access", "permission"], ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_CREATE_PERMISSION"]),
-        (["read", "open", "download", "content", "summar"],
-         ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_DOWNLOAD_FILE", "GOOGLEDRIVE_EXPORT_GOOGLE_WORKSPACE_FILE"]),
-        (["delete", "remove", "trash"],
-         ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_GOOGLE_DRIVE_DELETE_FOLDER_OR_FILE_ACTION"]),
+        (["read", "open", "download", "content", "summar"], ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_DOWNLOAD_FILE"]),
+        (["delete", "remove", "trash"], ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_GOOGLE_DRIVE_DELETE_FOLDER_OR_FILE_ACTION"]),
     ],
 }
-
-# Sent when a toolkit is relevant but no action rule matched.
 CORE_TOOLS = {
-    "GOOGLECALENDAR": ["GOOGLECALENDAR_EVENTS_LIST", "GOOGLECALENDAR_FIND_EVENT"],
-    "GMAIL": ["GMAIL_FETCH_EMAILS", "GMAIL_SEND_EMAIL"],
-    "ZOOM": ["ZOOM_LIST_MEETINGS", "ZOOM_GET_A_MEETING"],
-    "GOOGLEDRIVE": ["GOOGLEDRIVE_FIND_FILE", "GOOGLEDRIVE_FIND_FOLDER"],
+    "GOOGLECALENDAR": ["GOOGLECALENDAR_EVENTS_LIST"],
+    "GMAIL": ["GMAIL_FETCH_EMAILS"],
+    "ZOOM": ["ZOOM_LIST_MEETINGS"],
+    "GOOGLEDRIVE": ["GOOGLEDRIVE_FIND_FILE"],
 }
 
-RANKED_PER_TOOLKIT = 6   # toolkits without rules: send this many best matches
-FIND_TOOLS_LIMIT = 5     # find_tools: register this many best matches
-STICKY_SECONDS = 10 * 60
+_STOP = set("the and for with that this from into about please can you your my me to a an of on in at is it be will tool "
+            "tools using use what whats how do does did i we our have has get got are was were all any some new now today "
+            "tomorrow just want need would could should tell give let us them him her his their if so or not no yes hey hi "
+            "hello thanks ok okay by up out as its there here who when where which api account".split())
+_SAME = {"msg": "message", "messages": "message", "post": "send", "write": "send", "make": "create", "add": "create", "raise": "create",
+         "bug": "issue", "ticket": "issue", "remove": "delete", "erase": "delete", "change": "update", "edit": "update",
+         "modify": "update", "show": "list", "see": "list", "view": "list", "fetch": "list", "retrieve": "list", "read": "list",
+         "search": "find", "lookup": "find", "tweet": "tweet", "song": "track", "songs": "track", "people": "contact", "person": "contact",
+         "bill": "invoice", "spreadsheet": "sheet", "folder": "folder", "repo": "repository", "pr": "pull"}
+_AMBIGUOUS_NAMES = {"box", "front", "close", "reply", "linear", "notion", "discord", "you", "kit", "clay", "copper", "canvas", "bill",
+                    "mem", "make", "render", "sentry", "square", "wave", "monday", "bolt", "coda", "height", "pipe", "loom", "fly"}
+_NAME_CUES = re.compile(r"\b(in|on|to|from|via|using|with|into|my|the|check|open)\s+$")
 
-# Appended to the system prompt.
-PROMPT_NOTE = (
-    "\n\nTOOL LOADING: Only the tools for the current request are loaded. If you need an "
-    "action that none of your loaded tools can do (any connected app: Gmail, Google Calendar, "
-    "Zoom, Google Drive, Slack, Notion, Jira, Discord, ...), call find_tools first with a short "
-    "description such as 'calendar delete event' or 'slack send message', then call the tool "
-    "it returns. Never tell the user you can't do something before trying find_tools."
-)
-
-_recent = {}          # user_id -> {tool_name: expires_at}
-_printed_breakdown = False
-
-_STOPWORDS = {"the", "and", "for", "with", "that", "this", "from", "into", "about", "please",
-              "can", "you", "your", "my", "me", "to", "a", "an", "of", "on", "in", "at", "is",
-              "it", "be", "will", "tool", "tools", "using", "use"}
+_last_used: Dict[str, tuple] = {}  # user -> (time, [tool names])
 
 
-def _name(t):
+def _name(t) -> str:
     return getattr(t, "tool_name", None) or getattr(t, "name", None) or str(t)
 
 
-def _prefix(t):
-    return _name(t).split("_", 1)[0].upper()
-
-
-def _spec(t):
+def _spec(t) -> Dict:
     try:
         return t.tool_spec
     except Exception:
         return {}
 
 
-def _tokens(tools):
-    """Rough token estimate (4 chars per token) of the tool schemas."""
-    try:
-        return sum(len(json.dumps(_spec(t), default=str)) for t in tools) // 4
-    except Exception:
-        return sum(len(str(t)) for t in tools) // 4
+def tokens_of(t) -> int:
+    return getattr(t, "tokens", None) or len(json.dumps(_spec(t), default=str)) // 4
 
 
-def _mentions(words, text):
+def _stem(w: str) -> str:
+    w = _SAME.get(w, w)
+    for end in ("ing", "ies", "es", "s"):
+        if w.endswith(end) and len(w) - len(end) >= 3:
+            w = w[:-len(end)] + ("y" if end == "ies" else "")
+            break
+    return _SAME.get(w, w).rstrip("e")
+
+
+def _words(text: str) -> List[str]:
+    return [_stem(w) for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 1 and w not in _STOP]
+
+
+def _mentions(words: Iterable[str], text: str) -> bool:
     return any(re.search(r"\b" + re.escape(w), text) for w in words)
 
 
-def _words(text):
-    return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in _STOPWORDS]
+class ToolIndex:
+    """Search index over one user's tools. Built once per tool list, then every lookup is instant."""
+
+    def __init__(self, tools: list, slugs: Iterable[str] = ()):
+        self.tools = {_name(t): t for t in tools}
+        prefixes = sorted({s.upper() + "_" for s in slugs if s}, key=len, reverse=True)
+        self.app: Dict[str, str] = {}
+        self.by_app: Dict[str, List[str]] = {}
+        self.docs: Dict[str, Counter] = {}
+        seen: Counter = Counter()
+        for n, t in self.tools.items():
+            upper = n.upper()
+            prefix = next((p for p in prefixes if upper.startswith(p)), upper.split("_", 1)[0] + "_")
+            app = prefix[:-1]
+            self.app[n] = app
+            self.by_app.setdefault(app, []).append(n)
+            words = Counter()
+            for w in set(_words(n[len(prefix):].replace("_", " "))):
+                words[w] += 3
+            about = getattr(t, "search_text", None) or str(_spec(t).get("description", ""))[:300]
+            for w in set(_words(about)):
+                words[w] += 1
+            self.docs[n] = words
+            seen.update(words.keys())
+        # Words found in the names of only one or two apps' tools ("directions", "playlist") identify them alone
+        owners: Dict[str, Set[str]] = {}
+        for n, doc in self.docs.items():
+            for w, c in doc.items():
+                if c >= 3 and len(w) >= 6:
+                    owners.setdefault(w, set()).add(self.app[n])
+        self.telling = {w for w, a in owners.items() if len(a) <= 2}
+        total = len(self.tools) or 1
+        self.idf = {w: math.log(1 + total / c) / math.log(1 + total) for w, c in seen.items()}  # 0..1, rare words weigh more
+        self.names = {app: self._spellings(app) for app in self.by_app if app != "COMPOSIO"}
+
+    @staticmethod
+    def _spellings(app: str) -> re.Pattern:
+        low = app.lower()
+        forms = {low, low.replace("_", " "), low.replace("_", "")}
+        if low.startswith("google") and "_" not in low and len(low) > 8:
+            forms |= {"google " + low[6:]}
+        return re.compile(r"\b(" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)) + r")\b")
+
+    def named_apps(self, text: str) -> Set[str]:
+        """Apps mentioned by name. Names that are ordinary words need a cue: "in linear", not "linear growth"."""
+        found = {}
+        for app, pattern in self.names.items():
+            for m in pattern.finditer(text):
+                if m.group(1) not in _AMBIGUOUS_NAMES or _NAME_CUES.search(text[:m.start()]):
+                    found[app] = m.group(1)
+        # "google drive" shouldn't also count as a "google" or "drive" app
+        return {a for a, n in found.items() if not any(n != o and n in o.split() for o in found.values())}
+
+    def rank(self, query: str, apps: Optional[Set[str]] = None, limit: int = 6, need: float = 0.0) -> List[str]:
+        ignore = {w for a in apps or () for w in _words(a.replace("_", " ") + " " + a)}
+        q = [w for w in dict.fromkeys(_words(query)) if w not in ignore]
+        if not q:
+            return []
+        scored = []
+        for n in (self.tools if apps is None else [n for a in apps for n in self.by_app.get(a, [])]):
+            if self.app[n] == "COMPOSIO":
+                continue
+            doc = self.docs[n]
+            score = sum(doc[w] * self.idf.get(w, 0) for w in q if w in doc)
+            if score <= 0:
+                continue
+            extra = sum(1 for w, c in doc.items() if c >= 3 and w not in q)  # prefer CREATE_ISSUE over CREATE_ISSUE_LINK_TYPE
+            in_name = sum(2 if w in self.telling else 1 for w in q if doc.get(w, 0) >= 3)
+            scored.append((score - 0.4 * extra, in_name, n))
+        scored.sort(key=lambda s: (-s[0], len(s[2]), s[2]))
+        need = max(need, 0.55 * scored[0][0]) if scored else need  # weak runners-up only cost tokens
+        return [n for s, in_name, n in scored if s >= need and (apps is not None or in_name >= 2)][:limit]
 
 
-def _match(a, b):
-    """Loose word match: equal, or one is a prefix of the other (min 4 chars)."""
-    return a == b or (min(len(a), len(b)) >= 4 and (a.startswith(b) or b.startswith(a)))
+def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
+    named = index.named_apps(text)
+    apps = set(named)
+    for app, words in TOOLKIT_KEYWORDS.items():
+        if app in index.by_app and _mentions(words, text):
+            apps.add(app)
+    # "zoom meeting" is Zoom, not also Calendar, unless other calendar words appear
+    if apps & {"ZOOM", "GOOGLEMEET"} and "GOOGLECALENDAR" in apps - named:
+        if not _mentions([w for w in TOOLKIT_KEYWORDS["GOOGLECALENDAR"] if w not in ("meeting", "schedule")], text):
+            apps.discard("GOOGLECALENDAR")
+    # "mail" inside another mail app's request ("send with mailchimp") isn't Gmail
+    if "GMAIL" in apps - named and any("MAIL" in a or "OUTLOOK" in a for a in named - {"GMAIL"}):
+        apps.discard("GMAIL")
+    if EMAIL_ADDRESS.search(text) and "GMAIL" in index.by_app and not named and "GOOGLECALENDAR" not in apps \
+            and _mentions(["send", "share", "tell", "details", "write"], text):
+        apps.add("GMAIL")
+    return apps
 
 
-def _rank(tools, query, limit, ignore=()):
-    """Score tools by query words found in the tool name (x3) and description (x1).
-    Words in `ignore` (app names) don't count, so only the action words decide."""
-    q = [w for w in _words(query) if not any(_match(w, i) for i in ignore)]
-    if not q:
-        return []
-    scored = []
-    for t in tools:
-        name_words = _name(t).lower().split("_")[1:]  # drop the app prefix
-        desc_words = _words(str(_spec(t).get("description", ""))[:600])
-        score = sum(3 for w in q if any(_match(w, n) for n in name_words))
-        score += sum(1 for w in q if any(_match(w, d) for d in desc_words))
-        # small penalty per name word the query didn't ask for: JIRA_CREATE_ISSUE beats
-        # JIRA_CREATE_ISSUE_LINK_TYPE for "jira create issue"
-        score -= 0.5 * sum(1 for n in name_words if not any(_match(w, n) for w in q))
-        if score > 0:
-            # prefer short, focused tools when scores tie
-            scored.append((score, -len(json.dumps(_spec(t), default=str)), _name(t), t))
-    scored.sort(key=lambda s: (-s[0], -s[1], s[2]))
-    return [s[3] for s in scored[:limit]]
+def choose(index: ToolIndex, message: str) -> List[str]:
+    """Names of the tools for this message, best first, within the limits."""
+    text = (message or "").lower()
+    apps = relevant_apps(index, text)
+    if not apps:
+        picked = index.rank(text, None, 4, need=MIN_IMPLIED_SCORE)
+    else:
+        lists = []
+        for app in sorted(apps)[:MAX_APPS]:
+            rules = ACTION_RULES.get(app)
+            if rules:
+                hits = [r for r in rules if _mentions(r[0], text)]
+                if app == "GMAIL" and EMAIL_ADDRESS.search(text) and not any(r[0][0] in ("reply", "forward", "delete", "draft") for r in hits):
+                    hits = [ACTION_RULES["GMAIL"][0]]  # an address to write to: "email the plan to bob@x.com"
+                names = [n for r in ([r for r in hits if len(r) < 3] or hits) for n in r[1]] or CORE_TOOLS[app]
+                names = [n for n in dict.fromkeys(names) if n in index.tools]
+            else:
+                names = index.rank(text, {app}, 4) or index.rank("list get find", {app}, 2)
+            lists.append(names)
+        # one from each app in turn, so a limit never drops an app completely
+        picked = [l[i] for i in range(max(map(len, lists), default=0)) for l in lists if i < len(l)]
+    out, used = [], 0
+    for n in dict.fromkeys(picked):
+        cost = tokens_of(index.tools[n])
+        if len(out) >= MAX_TOOLS or (out and used + cost > TOOL_TOKENS):
+            break
+        out.append(n)
+        used += cost
+    return out
 
 
-def _make_find_tools(user_id, all_tools):
-    """Local search tool: finds tools among ALL the user's tools and registers
-    them on the running agent (Strands re-reads the tool list every model call)."""
+def is_certain(index: ToolIndex, message: str) -> bool:
+    """A short request where the hand-written rules matched: the right tools are loaded, so
+    find_tools would only tempt the model into an extra call."""
+    text = message.lower()
+    apps = relevant_apps(index, text)
+    return bool(apps) and len(text.split()) <= 12 and all(
+        app in ACTION_RULES and any(_mentions(r[0], text) for r in ACTION_RULES[app]) for app in apps)
 
-    @tool(context=True)
+
+def note_used(user_id: str, names: Iterable[str]):
+    """Remember what a turn really used, for follow-ups that name no app."""
+    names = [n for n in dict.fromkeys(names) if n]
+    if names:
+        _last_used[user_id] = (time.time(), names[-4:])
+
+
+def last_used(user_id: str) -> List[str]:
+    when, names = _last_used.get(user_id, (0, []))
+    return names if time.time() - when < STICKY_SECONDS else []
+
+
+def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None, hints: Optional[Dict[str, str]] = None):
+    apps = sorted(a.replace("_", " ").title() for a in index.names)
+    listing = ", ".join(apps[:12]) + (f" and {len(apps) - 12} more" if len(apps) > 12 else "") or "none"
+
+    @tool(context=True, description=f"Only if none of your tools fits: load others. Connected apps: {listing}. Also: tasks, chat history, "
+                                    "knowledge, availability. Then call what it returns.")
     def find_tools(query: str, tool_context: ToolContext) -> str:
-        """Find and enable tools for connected apps (Gmail, Google Calendar, Zoom, Google Drive,
-        Slack, Notion, Jira, Discord, ...) that are not loaded yet. Describe the action in a few
-        words, e.g. 'calendar delete event', 'slack send message', 'notion create page'.
-        The returned tools become callable on your next step.
-
-        Args:
-            query: A few words naming the app and the action you need.
         """
-        # If the query names an app ("discord ..."), search only that app's tools
-        prefixes = {_prefix(t) for t in all_tools}
-        named = {p for p in prefixes if p != "COMPOSIO"
-                 and _mentions(TOOLKIT_KEYWORDS.get(p, []) + [p.lower()], query.lower())}
-        pool = [t for t in all_tools if _prefix(t) in named] if named else all_tools
-        app_words = [w for p in named for w in TOOLKIT_KEYWORDS.get(p, []) + [p.lower()]]
-        hits = _rank(pool, query, FIND_TOOLS_LIMIT, ignore=app_words)
-        if not hits:
-            if named:
-                return (f"The connected {', '.join(sorted(named)).title()} tools can't do that. "
-                        "Tell the user this action isn't supported for that app.")
-            return "No matching tools found. The app may not be connected; ask the user to connect it on the dashboard."
+        Args:
+            query: App and action in a few words, e.g. "slack send message".
+        """
+        text = query.lower()
+        found = [t for n, t in (local or {}).items() if set(_words(n.replace("_", " "))) & set(_words(text))]
+        apps_named = relevant_apps(index, text)
+        hits = index.rank(text, apps_named or None, FIND_TOOLS_LIMIT) if apps_named else \
+            index.rank(text, set(index.names), FIND_TOOLS_LIMIT, need=1.0)
+        found = found[:2] + [index.tools[n] for n in hits]
+        if not found:
+            return ("That app can't do this." if apps_named else "Nothing found. The app may not be connected; "
+                    "the user can connect it on the dashboard.")
         registry = tool_context.agent.tool_registry
-        expiry = _recent.setdefault(user_id, {})
-        now = time.time()
-        lines = []
-        for t in hits:
+        if _name(found[0]) in registry.registry:  # it was there all along: don't add more
+            return f"You already have {_name(found[0])}. Call it now."
+        for t in found:
             if _name(t) not in registry.registry:
                 registry.register_tool(t)
-            expiry[_name(t)] = now + STICKY_SECONDS
-            desc = str(_spec(t).get("description", "")).strip().split("\n")[0][:160]
-            lines.append(f"- {_name(t)}: {desc}")
-        print(f"🔎 find_tools({query!r}) -> {[_name(t) for t in hits]}")
-        return "These tools are now available. Call the one that fits:\n" + "\n".join(lines)
+        print(f"🔎 find_tools({query!r}) -> {[_name(t) for t in found]}")
+        rules = {(hints or {}).get(index.app.get(_name(t), _name(t))) for t in found} - {None}
+        return "\n".join(["Loaded: " + ", ".join(_name(t) for t in found), *sorted(rules)])
 
     return find_tools
 
 
-def select_tools(user_id, message, tools):
-    """Return only the tools this message needs, plus the find_tools fallback."""
-    global _printed_breakdown
-
+def select_tools(user_id: str, message: str, index: ToolIndex, only: Optional[Set[str]] = None,
+                 local: Optional[Dict] = None, hints: Optional[Dict[str, str]] = None) -> list:
+    """The app tools for one agent call, plus find_tools. `only`: restrict to these apps (specialists)."""
     if os.getenv("TOOL_ROUTING", "on").strip().lower() == "off":
-        return tools
-
-    by_prefix = {}
-    for t in tools:
-        by_prefix.setdefault(_prefix(t), []).append(t)
-    by_name = {_name(t): t for t in tools}
-
-    if not _printed_breakdown:  # once per server start: who costs what
-        _printed_breakdown = True
-        print("🧮 Tool cost by toolkit (rough tokens per model call if all were sent):")
-        for p, ts in sorted(by_prefix.items(), key=lambda kv: -_tokens(kv[1])):
-            print(f"     {p:<18} {len(ts):>4} tools  ≈ {_tokens(ts):>8,}")
-
-    text = (message or "").lower()
-    now = time.time()
-    expiry = _recent.setdefault(user_id, {})
-
-    # 1. which toolkits does the message talk about?
-    toolkits = {p for p in by_prefix if p != "COMPOSIO"
-                and _mentions(TOOLKIT_KEYWORDS.get(p, [p.lower()]), text)}
-    # "zoom meeting" is Zoom, not Calendar, unless Calendar words other than "meeting" appear
-    if "ZOOM" in toolkits and "GOOGLECALENDAR" in toolkits:
-        cal_words = [w for w in TOOLKIT_KEYWORDS["GOOGLECALENDAR"] if w != "meeting"]
-        if not _mentions(cal_words, text):
-            toolkits.discard("GOOGLECALENDAR")
-    # "send the details to bob@x.com" needs Gmail even without the word "email"
-    if EMAIL_ADDRESS.search(text) and "GMAIL" in by_prefix and _mentions(["send", "share", "tell", "details"], text):
-        toolkits.add("GMAIL")
-
-    # 2. pick tools inside each toolkit
-    picked = []
-    for p in sorted(toolkits):
-        rules = ACTION_RULES.get(p)
-        if rules:
-            hits = [r for r in rules if _mentions(r[0], text)]
-            strong = [r for r in hits if len(r) < 3]
-            names = [n for r in (strong or hits) for n in r[1]]
-            names = names or CORE_TOOLS.get(p, [])
-            picked += [n for n in names if n in by_name]
-        else:
-            picked += [_name(t) for t in _rank(by_prefix[p], text, RANKED_PER_TOOLKIT)]
-
-    # 3. follow-ups: keep recently sent/found tools
-    picked += [n for n, exp in expiry.items() if exp > now and n in by_name]
-
-    names = list(dict.fromkeys(picked))  # de-dupe, keep order
-    for n in names:
-        expiry[n] = now + STICKY_SECONDS
-    selected = [by_name[n] for n in names]
-
-    print(f"🧮 Sending {len(selected)}/{len(tools)} tools "
-          f"≈ {_tokens(selected):,} of ≈ {_tokens(tools):,} tokens "
-          f"| {names or 'none'} (+find_tools)")
-    return selected + [_make_find_tools(user_id, tools)]
+        return [t for n, t in index.tools.items() if not only or index.app[n] in only]
+    names = choose(index, message)
+    if only is not None:
+        names = [n for n in names if index.app[n] in only] or index.rank(message, only, 4) \
+            or [n for a in sorted(only) for n in CORE_TOOLS.get(a, []) if n in index.tools][:3]
+    if not names:
+        names = [n for n in last_used(user_id) if n in index.tools and (not only or index.app[n] in only)]
+    chosen = [index.tools[n] for n in names]
+    print(f"🧮 {len(chosen)}/{len(index.tools)} app tools, about {sum(map(tokens_of, chosen)):,} tokens: {', '.join(names) or 'none'}")
+    if names and is_certain(index, message):
+        return chosen
+    return chosen + [make_find_tools(user_id, index, local, hints)]

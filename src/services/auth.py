@@ -1,4 +1,4 @@
-"""Auth0 authentication service for FastAPI"""
+"""Login (OpenID Connect) for FastAPI: Auth0, with Amazon Cognito as an optional standby"""
 import os
 import json
 from typing import Optional, Dict
@@ -52,30 +52,34 @@ class AuthlibCacheAdapter:
 authlib_cache = AuthlibCacheAdapter()
 oauth = OAuth(cache=authlib_cache)
 
-auth0_domain = (os.getenv("AUTH0_DOMAIN") or settings.auth0_domain or "").removeprefix("https://").strip("/")
-auth0_client_id = os.getenv("AUTH0_CLIENT_ID") or settings.auth0_client_id
-auth0_client_secret = os.getenv("AUTH0_CLIENT_SECRET") or settings.auth0_client_secret
+# Login provider: auth0 (default), or cognito as a standby if Auth0 is unavailable (deploy/aws-standby)
+PROVIDER = os.getenv("AUTH_PROVIDER", "auth0").strip().lower()
+
+if PROVIDER == "cognito":
+    _region = os.getenv("COGNITO_REGION") or os.getenv("AWS_REGION", "ap-south-1")
+    _domain = os.getenv("COGNITO_DOMAIN", "").removeprefix("https://").strip("/")
+    _client_id = os.getenv("COGNITO_CLIENT_ID", "")
+    _client_secret = os.getenv("COGNITO_CLIENT_SECRET", "")
+    _metadata = f"https://cognito-idp.{_region}.amazonaws.com/{os.getenv('COGNITO_USER_POOL_ID', '')}/.well-known/openid-configuration"
+else:
+    PROVIDER = "auth0"
+    _domain = (os.getenv("AUTH0_DOMAIN") or settings.auth0_domain or "").removeprefix("https://").strip("/")
+    _client_id = os.getenv("AUTH0_CLIENT_ID") or settings.auth0_client_id
+    _client_secret = os.getenv("AUTH0_CLIENT_SECRET") or settings.auth0_client_secret
+    _metadata = f"https://{_domain}/.well-known/openid-configuration"
 
 oauth.register(
-    name="auth0",
-    client_id=auth0_client_id,
-    client_secret=auth0_client_secret,
+    name="login",
+    client_id=_client_id,
+    client_secret=_client_secret,
     client_kwargs={"scope": "openid profile email"},
-    server_metadata_url=f"https://{auth0_domain}/.well-known/openid-configuration"
+    server_metadata_url=_metadata,
 )
 
 
 def get_logout_url(return_to: str) -> str:
-    """Generate Auth0 logout URL"""
-    from urllib.parse import quote_plus, urlencode
-    return (
-        f"https://{auth0_domain}/v2/logout?"
-        + urlencode(
-            {
-                "returnTo": return_to,
-                "client_id": auth0_client_id,
-            },
-            quote_via=quote_plus,
-        )
-    )
-
+    """The provider's logout page, which then sends the user back to return_to"""
+    from urllib.parse import urlencode
+    if PROVIDER == "cognito":
+        return f"https://{_domain}/logout?" + urlencode({"client_id": _client_id, "logout_uri": return_to})
+    return f"https://{_domain}/v2/logout?" + urlencode({"client_id": _client_id, "returnTo": return_to})

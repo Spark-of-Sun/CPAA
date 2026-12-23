@@ -31,8 +31,13 @@ services:
       - .env
     environment:
       - PORT=8000
+      - MODE=${MODE:-production}
+      - AGENT_SESSION_DIR=/data/agent_sessions
       - REDIS_URL=redis://redis:6379
       - FRONTEND_URL=https://cpaa.ganpatikrsah.site
+    volumes:
+      - agent-sessions:/data/agent_sessions  # conversations survive restarts and redeploys
+      - app-logs:/app/logs
     networks:
       - cpaa-network
     depends_on:
@@ -75,6 +80,116 @@ services:
     networks:
       - cpaa-network
 
+  # Monitoring (optional): docker compose --profile monitoring up -d
+  # Grafana: http://127.0.0.1:3001 on the server (use an SSH tunnel), user admin
+  prometheus:
+    image: prom/prometheus:v3.1.0
+    container_name: cpaa-prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes:
+      - ./docker/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks:
+      - cpaa-network
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    container_name: cpaa-grafana
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD:-}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./docker/monitoring/grafana-provisioning:/etc/grafana/provisioning:ro
+      - ./docker/monitoring/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    networks:
+      - cpaa-network
+
+  # ELK (optional, needs about 3 GB of free memory): docker compose --profile logging up -d
+  # Kibana: http://127.0.0.1:5601 on the server (use an SSH tunnel). Elasticsearch has no login, so
+  # it is only reachable from the containers on the logging network.
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: cpaa-elasticsearch
+    profiles: ["logging"]
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    volumes:
+      - elastic-data:/usr/share/elasticsearch/data
+    networks:
+      - logging
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+
+  # Runs once: keeps logs for 30 days
+  elk-setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    profiles: ["logging"]
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    volumes:
+      - ./docker/elk/index-template.json:/index-template.json:ro
+    networks:
+      - logging
+    entrypoint: ["curl", "-fsS", "-X", "PUT", "http://elasticsearch:9200/_index_template/cpaa-logs",
+                 "-H", "Content-Type: application/json", "--data-binary", "@/index-template.json"]
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.17.0
+    container_name: cpaa-logstash
+    profiles: ["logging"]
+    restart: unless-stopped
+    depends_on:
+      elk-setup:
+        condition: service_completed_successfully
+    environment:
+      - LS_JAVA_OPTS=-Xms512m -Xmx512m
+      - XPACK_MONITORING_ENABLED=false
+    volumes:
+      - ./docker/elk/logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - app-logs:/logs:ro
+      - logstash-data:/usr/share/logstash/data
+    networks:
+      - logging
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: cpaa-kibana
+    profiles: ["logging"]
+    restart: unless-stopped
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5601:5601"
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    networks:
+      - logging
+
+volumes:
+  agent-sessions:
+  app-logs:
+  elastic-data:
+  logstash-data:
+  prometheus-data:
+  grafana-data:
+
 networks:
+  logging:
+    driver: bridge
   cpaa-network:
     driver: bridge

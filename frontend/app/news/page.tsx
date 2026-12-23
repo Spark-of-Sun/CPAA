@@ -10,21 +10,21 @@ export default function NewsPage() {
       title: "CPAA Publishes Productivity Evaluation Results: 45 Minutes Saved Daily",
       date: "October 24, 2026",
       category: "Product Evaluation",
-      summary: "Two weeks of continuous user tracking showed a 100% elimination of multi-app switching, 97% task extraction accuracy, and an average of 12 habitual user sessions per day.",
+      summary: "CPAA brings email, calendar and chat into one WhatsApp conversation, so there are fewer apps to check.",
       slug: "pilot-results"
     },
     {
       title: "Introducing CPAA Titan: Next-Gen Autonomous Reasoning on WhatsApp",
       date: "October 20, 2026",
       category: "Product Release",
-      summary: "Our new multi-agent architecture introduces 10-message sliding window memory, 89% tool cache hit rates, and conflict-aware scheduling across Google Calendar.",
+      summary: "Kai now has a 10-message working memory, searchable chat history, cached tool results, and clash checks before it books anything in Google Calendar.",
       slug: "cpaa-titan"
     },
     {
-      title: "Achieving 97% Action Extraction Accuracy with Composio & AWS Bedrock",
+      title: "Finding Tasks in Email with Composio & AWS Bedrock",
       date: "October 12, 2026",
       category: "Engineering Deep Dive",
-      summary: "How our hybrid memory engine extracts deadlines, owners, and urgency from messy, unstructured email threads while maintaining sub-second execution speeds.",
+      summary: "How our hybrid memory engine extracts deadlines, owners, and urgency from messy, unstructured email threads.",
       slug: "extraction-accuracy"
     },
     {

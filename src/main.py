@@ -2,6 +2,7 @@
 Personal WhatsApp Agent - FastAPI Backend
 A multi-platform personal assistant accessible via WhatsApp
 """
+import asyncio
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -11,28 +12,45 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from src.routers import webhook, users, tools, connections, auth, whatsapp, linking
+from src import logging_setup
+logging_setup.setup()
+
+from src.routers import webhook, users, tools, connections, auth, whatsapp, linking, triggers, tasks, knowledge
+from src.config import settings
+from src.services.rate_limit import RateLimitMiddleware
 from src.services.redis_client import redis_client
 from src.services.agent_manager import agent_manager
 from src.services.trigger_service import trigger_service
+from src.services.task_service import task_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup and shutdown events"""
     # Startup
+    if settings.is_production:
+        if settings.secret_key == "change-me-in-production":
+            raise RuntimeError("Set SECRET_KEY before running with MODE=production")
+        if not settings.whatsapp_app_secret:
+            print("⚠️ WHATSAPP_APP_SECRET is not set: incoming WhatsApp messages will be rejected")
+    # Agent turns run in worker threads (they mostly wait on Bedrock/Composio)
+    from concurrent.futures import ThreadPoolExecutor
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=int(os.getenv("AGENT_MAX_CONCURRENCY", "50")), thread_name_prefix="agent"))
     await redis_client.connect()
     
-    # Clear any corrupted sessions on startup
-    await agent_manager.clear_all_sessions()
-    
-    # Start trigger listener in background
-    trigger_service.start_listener()
+    # Start Composio triggers (listener in MODE=local, scheduler always)
+    await trigger_service.start()
+
+    # Task reminders
+    task_scheduler.start()
     
     print("🚀 Personal Agent API started")
     yield
     # Shutdown
-    trigger_service.stop_listener()
+    task_scheduler.stop()
+    await trigger_service.stop()
+    await webhook.close_http_client()
     await redis_client.disconnect()
     print("👋 Personal Agent API shutdown")
 
@@ -44,10 +62,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Added before SessionMiddleware, so it runs after it and can see who is logged in
+app.add_middleware(RateLimitMiddleware)
+
 # Session middleware for Auth0
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("SECRET_KEY", "change-me-in-production"),
+    secret_key=settings.secret_key,
     max_age=86400,  # 24 hours
     same_site="lax",
     https_only=os.getenv("FRONTEND_URL", "").startswith("https"),
@@ -74,6 +95,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.add_middleware(logging_setup.RequestLogMiddleware)
+if settings.strip_path_prefix:
+    app.add_middleware(logging_setup.StripPrefixMiddleware, prefix=settings.strip_path_prefix)
+
 # Routers
 app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(webhook.router, prefix="/webhook", tags=["WhatsApp Webhook"])
@@ -82,6 +107,10 @@ app.include_router(tools.router, prefix="/tools", tags=["Tool Management"])
 app.include_router(connections.router, prefix="/connections", tags=["Connections"])
 app.include_router(whatsapp.router, prefix="/whatsapp", tags=["WhatsApp Users"])
 app.include_router(linking.router, prefix="/linking", tags=["WhatsApp Linking"])
+app.include_router(tasks.router, prefix="/tasks", tags=["Tasks"])
+app.include_router(knowledge.router, prefix="/knowledge", tags=["Knowledge Base"])
+app.include_router(triggers.router, prefix="/triggers", tags=["Triggers"])
+app.include_router(triggers.webhook_router, prefix="/webhook", tags=["Composio Webhook"])
 
 
 @app.get("/", name="home")
@@ -115,18 +144,22 @@ async def home():
                 "refresh": "/connections/{connection_id}/refresh"
             },
             "whatsapp": {
-                "connect_tool": "/whatsapp/{phone_number}/connect/{toolkit}",
-                "callback": "/whatsapp/{phone_number}/callback",
-                "get_tools": "/whatsapp/{phone_number}/tools"
+                "status": "/whatsapp/status",
+                "clear_session": "/whatsapp/session"
             },
+            "tasks": "/tasks",
+            "knowledge": "/knowledge",
+            "triggers": "/triggers/settings",
             "linking": {
+                "generate_code": "/linking/generate-code",
                 "send_otp": "/linking/send-otp",
                 "verify_otp": "/linking/verify-otp",
                 "status": "/linking/status",
                 "unlink": "/linking/unlink"
             },
             "webhook": {
-                "whatsapp": "/webhook/whatsapp"
+                "whatsapp": "/webhook",
+                "composio": "/webhook/composio"
             },
             "health": "/health",
             "docs": "/docs",
@@ -136,6 +169,40 @@ async def home():
 
 
 
+@app.get("/metrics", include_in_schema=False)
+async def metrics_page():
+    """Prometheus metrics. nginx blocks this path from outside."""
+    from fastapi import Response
+    from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "service": "personal-agent"}
+
+
+@app.get("/health/details")
+async def health_details():
+    """Live check of the parts this server depends on (used by the status page)."""
+    from sqlalchemy import text
+    from src.database import async_session
+
+    async def check(coro):
+        try:
+            await asyncio.wait_for(coro, timeout=5)
+            return "up"
+        except Exception:
+            return "down"
+
+    async def db():
+        async with async_session() as s:
+            await s.execute(text("SELECT 1"))
+
+    async def cache():
+        await redis_client._ensure_connected()
+        await redis_client.client.ping()
+
+    database, redis = await asyncio.gather(check(db()), check(cache()))
+    return {"status": "ok" if database == redis == "up" else "degraded",
+            "components": {"api": "up", "database": database, "redis": redis}}

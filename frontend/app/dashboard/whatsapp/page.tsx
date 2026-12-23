@@ -116,6 +116,7 @@ export default function WhatsAppPage() {
   const [loading, setLoading] = useState(false)
   const [pageLoading, setPageLoading] = useState(true)
   const [resendCooldown, setResendCooldown] = useState(0)
+  const [linkCode, setLinkCode] = useState("")
 
   useEffect(() => {
     loadStatus()
@@ -128,6 +129,49 @@ export default function WhatsAppPage() {
     }
     return () => clearTimeout(timer)
   }, [resendCooldown])
+
+  // While a code is on screen, watch for the user sending it from WhatsApp
+  useEffect(() => {
+    if (!linkCode) return
+    const started = Date.now()
+    const timer = setInterval(async () => {
+      if (Date.now() - started > 10 * 60 * 1000) {
+        setLinkCode("")
+        toast.info("That code expired. Get a new one to try again.")
+        return
+      }
+      try {
+        const res = await api.getLinkingStatus()
+        const s: LinkingStatus | null = res.ok ? await res.json() : null
+        if (s?.linked) {
+          setLinkCode("")
+          setStatus(s)
+          toast.success("WhatsApp successfully linked!")
+        }
+      } catch {
+        // try again on the next round
+      }
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [linkCode])
+
+  const getLinkCode = async () => {
+    if (isGuest) {
+      requireAuth(undefined, { title: "Sign In to Link WhatsApp", action: "get a linking code" })
+      return
+    }
+    setLoading(true)
+    try {
+      const res = await api.generateLinkCode()
+      const data = await res.json()
+      if (res.ok) setLinkCode(data.code)
+      else toast.error(data.detail || "Could not create a code")
+    } catch {
+      toast.error("Network error. Please try again.")
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const loadStatus = async () => {
     try {
@@ -173,7 +217,7 @@ export default function WhatsAppPage() {
       if (res.ok) {
         setFullPhone(cleanPhone)
         setStep("otp")
-        setResendCooldown(60)
+        setResendCooldown(30)
         toast.success("Verification code sent!", {
           description: `Check your WhatsApp messages at +${cleanPhone}`
         })
@@ -413,7 +457,7 @@ export default function WhatsAppPage() {
           {/* Security Note */}
           <div className="rounded-xl border border-border/50 bg-muted/20 p-4 flex items-center gap-3 text-xs text-muted-foreground">
             <ShieldCheck className="size-4 text-emerald-400 shrink-0" />
-            <span>End-to-end encrypted messaging via official Meta WhatsApp Business Cloud Webhook API.</span>
+            <span>Messages are delivered through the official Meta WhatsApp Business Cloud API.</span>
           </div>
         </div>
       ) : step === "phone" ? (
@@ -560,6 +604,17 @@ export default function WhatsAppPage() {
                   Send Code
                 </Button>
               </div>
+              <button
+                type="button"
+                disabled={loading || computeFullPhone().length < 8}
+                onClick={() => {
+                  setFullPhone(computeFullPhone())
+                  setStep("otp")
+                }}
+                className="text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline"
+              >
+                I have a code (sent after messaging &ldquo;otp&rdquo; on WhatsApp)
+              </button>
 
               {localPhone.trim() && (
                 <p className="text-[11px] text-muted-foreground pt-1">
@@ -567,6 +622,30 @@ export default function WhatsAppPage() {
                 </p>
               )}
             </div>
+          </div>
+
+          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 space-y-3">
+            <h4 className="text-sm font-semibold">Or link from WhatsApp</h4>
+            {linkCode ? (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Send this code to the assistant on WhatsApp within 10 minutes. This page updates by itself.
+                </p>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-3xl font-bold tracking-[0.3em]">{linkCode}</span>
+                  <Button variant="outline" size="sm" onClick={() => copyToClipboard(linkCode)}>
+                    <Copy className="size-3.5 mr-1.5" /> Copy
+                  </Button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  Get a 6-digit code here and send it to the assistant from the number you want to link.
+                </p>
+                <Button variant="outline" onClick={getLinkCode} disabled={loading}>Get a code</Button>
+              </>
+            )}
           </div>
 
           <div className="rounded-xl border border-border/50 bg-muted/20 p-5 space-y-3">

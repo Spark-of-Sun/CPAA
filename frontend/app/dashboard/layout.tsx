@@ -62,6 +62,11 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     if (pathname.includes("/whatsapp")) return "WhatsApp"
     if (pathname.includes("/integrations")) return "Integrations & Tools"
     if (pathname.includes("/memory")) return "Agent Memory Hub"
+    if (pathname.includes("/triggers")) return "Triggers"
+    if (pathname.includes("/tasks")) return "Tasks"
+    if (pathname.includes("/knowledge")) return "Knowledge Base"
+    if (pathname.includes("/history")) return "Chat History"
+    if (pathname.includes("/activity")) return "Activity"
     return "Overview"
   }
 

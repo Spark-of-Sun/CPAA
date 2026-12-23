@@ -16,3 +16,9 @@ temp.py
 .env.production.example
 *.pem
 *.key
+logs/
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfvars

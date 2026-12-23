@@ -124,7 +124,7 @@ export function MarketingNavbar() {
                       <span>System Status</span>
                       <span className="size-1.5 rounded-full bg-emerald-500" />
                     </div>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">99.87% measured uptime</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">Live service checks</p>
                   </div>
                 </Link>
               </DropdownMenuItem>
@@ -169,7 +169,7 @@ export function MarketingNavbar() {
                   </div>
                   <div>
                     <span className="font-semibold text-xs text-foreground">Security & Trust</span>
-                    <p className="text-[11px] text-muted-foreground mt-0.5">AES-256 KMS & isolation tests</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">How your data is protected</p>
                   </div>
                 </Link>
               </DropdownMenuItem>
