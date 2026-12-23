@@ -6,6 +6,7 @@ with LOG_JSON=off. Message text and full phone numbers are never printed by the 
 import json
 import logging
 import os
+import re
 import sys
 import time
 import uuid
@@ -40,7 +41,8 @@ class _Tee:
         *lines, self._rest = (self._rest + text).split("\n")
         for line in lines:
             if line.strip():
-                level = logging.ERROR if "❌" in line else logging.WARNING if "⚠️" in line else logging.INFO
+                level = (logging.ERROR if re.match(r"\s*error\b", line, re.I) else
+                         logging.WARNING if re.match(r"\s*warning\b", line, re.I) else logging.INFO)
                 _console.log(level, line.strip())
         return n
 

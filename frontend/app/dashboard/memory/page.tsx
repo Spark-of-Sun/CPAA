@@ -1,41 +1,16 @@
 "use client"
 
-import { useEffect, useState, useMemo } from "react"
-import Link from "next/link"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, Memory } from "@/lib/api"
+import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { useGuest } from "@/contexts/guest-context"
+import { ConfirmDialog, EmptyState, ErrorState, Loading, PageHeader, Panel, RowList, Section } from "@/components/dashboard/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
-import { Separator } from "@/components/ui/separator"
 import { toast } from "sonner"
-import {
-  ArrowLeft,
-  Search,
-  Trash2,
-  Loader2,
-  Brain,
-  Sparkles,
-  Plus,
-  Copy,
-  Clock,
-  ShieldCheck,
-  CheckCircle2,
-  X,
-  Zap
-} from "lucide-react"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { Brain, Copy, Loader2, Plus, Trash2 } from "lucide-react"
 
 export default function MemoryPage() {
   const { isGuest, requireAuth } = useGuest()
@@ -45,7 +20,9 @@ export default function MemoryPage() {
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSearchingSemantic, setIsSearchingSemantic] = useState(false)
   const [semanticExtraResults, setSemanticExtraResults] = useState<Memory[]>([])
+  const searched = useRef<string | null>(null)
   const [pageLoading, setPageLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
 
   const starterTemplates = [
     "I prefer 30-minute meetings over 1-hour meetings whenever possible.",
@@ -54,25 +31,24 @@ export default function MemoryPage() {
     "Do not schedule meetings on Friday afternoons reserved for deep work.",
   ]
 
-  const loadMemories = async () => {
+  const loadMemories = useCallback(async () => {
     try {
       const res = await api.getMemories()
-      if (res.ok) {
-        const data = await res.json()
-        setAllMemories(data.memories || [])
-      }
+      setFailed(!res.ok)
+      if (res.ok) setAllMemories((await res.json()).memories || [])
     } catch {
-      // fallback
+      setFailed(true)
     } finally {
       setPageLoading(false)
     }
-  }
-
-  useEffect(() => {
-    loadMemories()
   }, [])
 
-  // Instant 0ms live keyword matching as the user types
+  useEffect(() => {
+    if (isGuest) setPageLoading(false)
+    else loadMemories()
+  }, [isGuest, loadMemories])
+
+  // Match as the user types
   const displayedMemories = useMemo(() => {
     const query = search.trim().toLowerCase()
     if (!query) return allMemories
@@ -92,12 +68,12 @@ export default function MemoryPage() {
     return localMatches
   }, [allMemories, search, semanticExtraResults])
 
-  // Deep Semantic Search (on demand or on Enter)
+  // Search by meaning (button or Enter)
   const handleSemanticSearch = async () => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In to Search Vectors",
-        action: "run semantic neural searches across agent memories",
+        title: "Sign in to search",
+        action: "search Kai’s memory",
       })
       return
     }
@@ -109,27 +85,29 @@ export default function MemoryPage() {
     }
 
     setIsSearchingSemantic(true)
+    searched.current = query
     try {
       const res = await api.searchMemories(query)
+      if (searched.current !== query) return // the search has changed since
       if (res.ok) {
         const data = await res.json()
         const remoteResults: Memory[] = data.memories || []
         setSemanticExtraResults(remoteResults)
-        toast.info(`Semantic search found ${remoteResults.length} relevant vector matches`)
-      }
+        toast.info(remoteResults.length ? `Found ${remoteResults.length} related ${remoteResults.length === 1 ? "memory" : "memories"}` : "No related memories found")
+      } else toast.error(await errorText(res))
     } catch {
-      toast.error("Semantic search failed to connect")
+      toast.error(NETWORK_ERROR)
     } finally {
       setIsSearchingSemantic(false)
     }
   }
 
-  // Instant Optimistic Add (0ms UI latency)
+  // Show the memory right away, take it back if saving fails
   const handleAddMemory = async (contentToAdd?: string) => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In to Store Memories",
-        action: "save persistent execution rules and memory vectors",
+        title: "Sign in to add memories",
+        action: "save things for Kai to remember",
       })
       return
     }
@@ -148,60 +126,70 @@ export default function MemoryPage() {
     // 1. Immediately reflect in UI
     setAllMemories((prev) => [optimisticMemory, ...prev])
     setNewMemory("")
-    toast.success("Memory saved!", {
-      description: "Indexed for instant recall during WhatsApp tasks."
-    })
 
     // 2. Persist in background
     setIsSubmitting(true)
     try {
       const res = await api.addMemory(text)
       if (res.ok) {
+        toast.success("Memory saved")
         const data = await res.json()
         const realId = data?.result?.results?.[0]?.id || data?.result?.id
         if (realId) {
           setAllMemories((prev) =>
             prev.map((m) => (m.id === tempId ? { ...m, id: realId } : m))
           )
+        } else {
+          // Still being saved: keep it on screen, then swap in the stored copy once it is listed
+          for (let i = 0; i < 5; i++) {
+            await new Promise((done) => setTimeout(done, 2000))
+            const list = await api.getMemories().catch(() => null)
+            const saved: Memory[] = list?.ok ? (await list.json()).memories || [] : []
+            if (saved.some((m) => (m.memory || m.text) === text)) {
+              setAllMemories((prev) => [...prev.filter((m) => m.id.startsWith("temp-") && m.id !== tempId), ...saved])
+              break
+            }
+          }
         }
       } else {
         // Rollback on failure
         setAllMemories((prev) => prev.filter((m) => m.id !== tempId))
-        toast.error("Failed to persist memory to server")
+        toast.error(await errorText(res))
       }
     } catch {
       setAllMemories((prev) => prev.filter((m) => m.id !== tempId))
-      toast.error("Network error while saving memory")
+      toast.error(NETWORK_ERROR)
     } finally {
       setIsSubmitting(false)
     }
   }
 
-  // Instant Optimistic Delete (0ms UI latency)
+  // Remove it right away, put it back if deleting fails
   const handleDeleteMemory = async (id: string) => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In Required",
-        action: "manage or delete agent memory entries",
+        title: "Sign in to continue",
+        action: "delete memories",
       })
       return
     }
 
-    const itemToDelete = allMemories.find((m) => m.id === id)
+    const itemToDelete = [...allMemories, ...semanticExtraResults].find((m) => m.id === id)
     setAllMemories((prev) => prev.filter((m) => m.id !== id))
-    toast.success("Memory removed")
+    setSemanticExtraResults((prev) => prev.filter((m) => m.id !== id))
 
     try {
       const res = await api.deleteMemory(id)
-      if (!res.ok && itemToDelete) {
+      if (res.ok) toast.success("Memory deleted")
+      else if (itemToDelete) {
         setAllMemories((prev) => [itemToDelete, ...prev])
-        toast.error("Failed to delete memory on server")
+        toast.error("The memory couldn’t be deleted. Try again.")
       }
     } catch {
       if (itemToDelete) {
         setAllMemories((prev) => [itemToDelete, ...prev])
       }
-      toast.error("Network error deleting memory")
+      toast.error(NETWORK_ERROR)
     }
   }
 
@@ -209,323 +197,121 @@ export default function MemoryPage() {
   const handleClearAll = async () => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In Required",
-        action: "clear memory vectors",
+        title: "Sign in to continue",
+        action: "clear Kai’s memory",
       })
       return
     }
 
     const backup = [...allMemories]
     setAllMemories([])
-    toast.success("All memories cleared")
+    setSemanticExtraResults([])
 
     try {
       const res = await api.clearMemories()
-      if (!res.ok) {
+      if (res.ok) toast.success("All memories deleted")
+      else {
         setAllMemories(backup)
-        toast.error("Failed to clear memories on server")
+        toast.error("Your memories couldn’t be cleared. Try again.")
       }
     } catch {
       setAllMemories(backup)
-      toast.error("Error clearing memories on server")
+      toast.error(NETWORK_ERROR)
     }
   }
 
   const copyText = (text: string) => {
     navigator.clipboard.writeText(text)
-    toast.success("Copied to clipboard!")
+    toast.success("Copied")
   }
 
-  if (pageLoading) {
-    return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="size-8 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
+  if (pageLoading) return <Loading label="Loading memories" />
+
+  const searching = !!search.trim()
 
   return (
-    <div className="max-w-4xl space-y-8">
-      {/* Top Heading */}
-      <div>
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center text-xs font-medium text-muted-foreground hover:text-foreground mb-3 transition-colors"
-        >
-          <ArrowLeft className="mr-1.5 size-3.5" />
-          Back to Overview
-        </Link>
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight">Agent Long-Term Memory</h1>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Semantic knowledge repository. CPAA references this memory bank during every WhatsApp and email workflow.
-            </p>
-          </div>
-          <Badge variant="outline" className="border-purple-500/30 text-purple-400 bg-purple-500/10 px-3 py-1 text-xs self-start sm:self-auto">
-            <Brain className="size-3.5 mr-1.5" />
-            {allMemories.length} Stored Vectors
-          </Badge>
-        </div>
-      </div>
+    <div className="max-w-3xl space-y-10">
+      <PageHeader title="Memory" description="Facts and preferences about you. Kai picks these up from your chats, and you can add your own." />
 
-      <Separator className="bg-border/60" />
-
-      {/* Add Memory Card */}
-      <div className="rounded-2xl border border-border/70 bg-card/40 p-6 md:p-8 space-y-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="size-8 rounded-lg bg-purple-500/15 text-purple-400 flex items-center justify-center">
-              <Sparkles className="size-4" />
-            </div>
-            <div>
-              <h3 className="font-bold text-base text-foreground">Teach Your Agent New Context</h3>
-              <p className="text-xs text-muted-foreground">Add working habits, communication preferences, or guidelines.</p>
-            </div>
-          </div>
-          {isSubmitting && (
-            <span className="text-[11px] text-muted-foreground flex items-center gap-1.5 bg-muted/40 px-2.5 py-1 rounded-md">
-              <Loader2 className="size-3 animate-spin text-purple-400" />
-              Syncing vector...
-            </span>
-          )}
-        </div>
-
-        <div className="space-y-3">
+      <Panel className="space-y-5">
+        <div className="space-y-1.5">
+          <Label htmlFor="new-memory">Something Kai should remember</Label>
           <Textarea
-            placeholder="e.g. Always keep email replies concise and polite. My manager is Sarah Chen. I take lunch from 1 PM to 2 PM."
-            value={newMemory}
+            id="new-memory" rows={3} value={newMemory}
+            placeholder="My manager is Sarah Chen. I take lunch from 1 PM to 2 PM."
             onChange={(e) => setNewMemory(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                handleAddMemory()
-              }
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) handleAddMemory()
             }}
-            rows={3}
-            className="resize-none text-sm"
           />
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <ShieldCheck className="size-3.5 text-emerald-400" />
-              <span>Instant optimistic memory caching with vector embedding</span>
-            </div>
-
-            <Button
-              onClick={() => handleAddMemory()}
-              disabled={!newMemory.trim()}
-              className="bg-primary text-primary-foreground font-semibold px-5 shadow-sm active:scale-95 duration-75 cursor-pointer"
-            >
-              <Plus className="size-4 mr-1.5" />
-              Store Memory
-            </Button>
-          </div>
         </div>
-
-        {/* Quick Suggestion Chips */}
-        <div className="pt-2 border-t border-border/40 space-y-2">
-          <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
-            Popular Rule Templates (Click to Add):
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {starterTemplates.map((template, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => handleAddMemory(template)}
-                title="Click to instantly save this rule"
-                className="text-left px-3 py-1.5 rounded-lg border border-border/60 bg-muted/30 hover:bg-muted/80 text-xs text-muted-foreground hover:text-foreground transition-all duration-75 active:scale-95 cursor-pointer flex items-center gap-1.5"
-              >
-                <Plus className="size-3 text-primary shrink-0" />
-                <span className="truncate max-w-xs">{template}</span>
-              </button>
+        <Button onClick={() => handleAddMemory()} disabled={!newMemory.trim() || isSubmitting}>
+          {isSubmitting && <Loader2 className="animate-spin" />} Save memory
+        </Button>
+        <div className="border-t pt-4">
+          <p className="text-muted-foreground text-sm">Or start with one of these. Selecting it saves it.</p>
+          <ul className="mt-2">
+            {starterTemplates.map((template) => (
+              <li key={template}>
+                <button type="button" onClick={() => handleAddMemory(template)}
+                  className="hover:bg-muted -mx-2 flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm">
+                  <Plus aria-hidden="true" className="text-primary mt-0.5 size-4 shrink-0" /> {template}
+                </button>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
-      </div>
+      </Panel>
 
-      {/* Memory Search & List Section */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h3 className="font-bold text-lg text-foreground">Stored Memories</h3>
-            <span className="text-xs text-muted-foreground font-mono">
-              ({displayedMemories.length} of {allMemories.length})
-            </span>
-            {search.trim() && (
-              <Badge variant="secondary" className="text-[10px] bg-purple-500/10 text-purple-400">
-                Live Filtered
-              </Badge>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {allMemories.length > 0 && (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button variant="ghost" size="sm" className="text-xs text-destructive hover:bg-destructive/10 hover:text-destructive">
-                    <Trash2 className="size-3.5 mr-1" />
-                    Clear All
-                  </Button>
-                </AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Delete all stored memories?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      This will permanently remove all learned context and preferences. This action cannot be reversed.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={handleClearAll} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                      Delete All Memories
-                    </AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            )}
-          </div>
-        </div>
-
-        {/* Search Bar with Instant 0ms Filter + Semantic Search */}
+      <Section
+        title="Saved memories"
+        description={searching ? `${displayedMemories.length} of ${allMemories.length} match your search.` : undefined}
+        actions={allMemories.length > 0 && (
+          <ConfirmDialog
+            trigger={<Button variant="ghost" size="sm">Delete all</Button>}
+            title="Delete all memories?" description="Kai forgets every saved fact and preference. This can’t be undone."
+            confirmLabel="Delete all memories" onConfirm={handleClearAll} />
+        )}
+      >
         <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
-            <Input
-              placeholder="Search memories instantly (types immediately or press Enter for AI search)..."
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value)
-                setSemanticExtraResults([])
-              }}
-              onKeyDown={(e) => e.key === "Enter" && handleSemanticSearch()}
-              className="pl-9 pr-9 text-sm"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch("")
-                  setSemanticExtraResults([])
-                }}
-                title="Clear search"
-                className="absolute right-3 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
-              >
-                <X className="size-4" />
-              </button>
-            )}
-          </div>
-          <Button
-            variant="outline"
-            onClick={handleSemanticSearch}
-            disabled={isSearchingSemantic || !search.trim()}
-            title="Perform deep vector similarity search"
-            className="gap-1.5 active:scale-95 duration-75 cursor-pointer"
-          >
-            {isSearchingSemantic ? (
-              <Loader2 className="size-4 animate-spin text-purple-400" />
-            ) : (
-              <Sparkles className="size-4 text-purple-400" />
-            )}
-            <span className="hidden sm:inline">AI Semantic Search</span>
+          <Input type="search" aria-label="Search memories" placeholder="Search memories" value={search}
+            onChange={(e) => { setSearch(e.target.value); searched.current = null; setSemanticExtraResults([]) }}
+            onKeyDown={(e) => e.key === "Enter" && handleSemanticSearch()} />
+          <Button variant="outline" onClick={handleSemanticSearch} disabled={isSearchingSemantic || !searching}>
+            {isSearchingSemantic && <Loader2 className="animate-spin" />} Search by meaning
           </Button>
         </div>
 
-        {/* Memory Items */}
-        {displayedMemories.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border/80 bg-card/20 p-12 text-center space-y-4">
-            <div className="size-12 rounded-2xl bg-purple-500/10 text-purple-400 mx-auto flex items-center justify-center">
-              <Brain className="size-6" />
-            </div>
-            <div>
-              <h4 className="font-semibold text-foreground text-base">
-                {search.trim() ? "No Memories Matching Your Search" : "No Memories Stored Yet"}
-              </h4>
-              <p className="text-xs text-muted-foreground max-w-sm mx-auto mt-1">
-                {search.trim()
-                  ? "Try searching for a different keyword or click 'AI Semantic Search' for vector similarity."
-                  : "Your agent learns preferences automatically from your WhatsApp conversations, or you can add custom rules using the form above."}
-              </p>
-              {search.trim() && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setSearch("")
-                    setSemanticExtraResults([])
-                  }}
-                  className="mt-3 text-xs"
-                >
-                  Reset Filter
-                </Button>
-              )}
-            </div>
-          </div>
+        {failed ? (
+          <ErrorState message="Your memories couldn’t be loaded." onRetry={loadMemories} />
+        ) : displayedMemories.length === 0 ? (
+          <EmptyState icon={Brain} title={searching ? "No matches" : "No memories yet"}
+            action={searching && <Button variant="outline" size="sm" onClick={() => { setSearch(""); setSemanticExtraResults([]) }}>Clear search</Button>}>
+            {searching ? "Try another word, or search by meaning." : "Kai learns as you chat, or add something above."}
+          </EmptyState>
         ) : (
-          <div className="grid gap-3">
+          <RowList>
             {displayedMemories.map((m) => {
-              const textContent = m.memory || m.text || ""
-              const isOptimistic = m.id.startsWith("temp-")
+              const text = m.memory || m.text || ""
+              const saving = m.id.startsWith("temp-")
               return (
-                <div
-                  key={m.id}
-                  className={`rounded-xl border border-border/60 bg-card/40 p-4 hover:border-border transition-all duration-75 flex items-start justify-between gap-4 group ${
-                    isOptimistic ? "border-purple-500/40 bg-purple-500/5" : ""
-                  }`}
-                >
-                  <div className="space-y-1.5 flex-1 min-w-0">
-                    <p className="text-sm text-foreground leading-relaxed">
-                      {textContent}
+                <li key={m.id} className="anim-row flex items-start gap-3 p-4">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="text-[0.9375rem] leading-relaxed break-words">{text}</p>
+                    <p className="text-muted-foreground text-sm">
+                      {saving && isSubmitting ? "Saving…" : m.created_at
+                        ? `Saved ${new Date(m.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`
+                        : "Saved"}
                     </p>
-                    <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
-                      <span className="flex items-center gap-1">
-                        <Clock className="size-3" />
-                        {m.created_at
-                          ? new Date(m.created_at).toLocaleDateString(undefined, {
-                              month: "short",
-                              day: "numeric",
-                              year: "numeric"
-                            })
-                          : "Saved Rule"}
-                      </span>
-                      <span>•</span>
-                      {isOptimistic ? (
-                        <span className="text-amber-400 font-mono text-[10px] flex items-center gap-1">
-                          <Zap className="size-3" /> Instant Local Index
-                        </span>
-                      ) : (
-                        <span className="text-purple-400 font-mono text-[10px]">Vector Indexed</span>
-                      )}
-                    </div>
                   </div>
-
-                  <div className="flex items-center gap-1 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-muted-foreground hover:text-foreground active:scale-90"
-                      onClick={() => copyText(textContent)}
-                      title="Copy text"
-                    >
-                      <Copy className="size-3.5" />
-                    </Button>
-
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 active:scale-90"
-                      onClick={() => handleDeleteMemory(m.id)}
-                      title="Delete memory"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
-                  </div>
-                </div>
+                  <Button variant="ghost" size="icon-sm" aria-label="Copy this memory" onClick={() => copyText(text)}><Copy /></Button>
+                  <Button variant="ghost" size="icon-sm" aria-label="Delete this memory" disabled={saving} onClick={() => handleDeleteMemory(m.id)}><Trash2 /></Button>
+                </li>
               )
             })}
-          </div>
+          </RowList>
         )}
-      </div>
+      </Section>
     </div>
   )
 }

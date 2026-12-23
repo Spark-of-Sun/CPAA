@@ -1,4 +1,5 @@
 """User and session models"""
+import time
 from datetime import datetime
 from typing import Optional, Dict, List
 from pydantic import BaseModel, Field
@@ -42,6 +43,7 @@ class WhatsAppMessage(BaseModel):
     timestamp: str
     text: Optional[str] = None
     message_type: str = "text"
+    received_at: float = Field(default_factory=time.time)
 
 
 class ConnectToolRequest(BaseModel):

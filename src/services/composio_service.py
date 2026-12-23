@@ -1,28 +1,18 @@
 """Composio integration service - Tool connections via Connect Link"""
 import asyncio
+import hashlib
+import json
 import os
 import httpx
 from datetime import datetime, timezone
 from typing import List, Optional, Dict
 from composio import Composio
-from sqlalchemy import select, delete
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from src.services import app_catalog, integration_requests
 from src.services.redis_client import redis_client
 from src.database import async_session
 from src.models.db_models import ToolConnection, User
-
-
-# Icon mapping for toolkits
-TOOLKIT_ICONS = {
-    "gmail": "📧", "googlecalendar": "📅", "googledrive": "📁",
-    "github": "🐙", "slack": "💬", "notion": "📝",
-    "linear": "📋", "twitter": "🐦", "trello": "📌",
-    "spotify": "🎵", "discord": "🎮", "jira": "📊",
-    "asana": "✅", "dropbox": "📦", "zoom": "📹",
-    "google_calendar": "📅", "google_drive": "📁",
-    "youtube": "📺", "linkedin": "💼", "instagram": "📷",
-    "whatsapp": "💬", "telegram": "✈️", "microsoft_teams": "👥",
-}
 
 
 class ComposioService:
@@ -35,8 +25,9 @@ class ComposioService:
         if self.api_key:
             self.client = Composio(api_key=self.api_key)
     
-    async def fetch_auth_configs(self) -> List[Dict]:
+    async def fetch_auth_configs(self, strict: bool = False) -> List[Dict]:
         """
+        strict: raise when Composio can't answer, instead of returning nothing.
         Fetch all auth configs from Composio API.
         These are the toolkits configured in your Composio dashboard.
         """
@@ -50,19 +41,22 @@ class ComposioService:
         
         try:
             async with httpx.AsyncClient() as client:
-                response = await client.get(
-                    f"{self.base_url}/auth_configs",
-                    headers={"x-api-key": self.api_key},
-                    timeout=10.0
-                )
-                
-                if response.status_code != 200:
-                    print(f"Error fetching auth configs: {response.status_code}")
-                    return []
-                
-                data = response.json()
-                items = data.get("items", [])
-                
+                items, cursor = [], None
+                while True:  # one page at a time
+                    response = await client.get(
+                        f"{self.base_url}/auth_configs",
+                        params={"limit": 100, **({"cursor": cursor} if cursor else {})},
+                        headers={"x-api-key": self.api_key},
+                        timeout=10.0
+                    )
+                    if response.status_code != 200:
+                        raise ConnectionError(f"HTTP {response.status_code}")
+                    data = response.json()
+                    items += data.get("items") or []
+                    cursor = data.get("next_cursor")
+                    if not cursor or not data.get("items"):
+                        break
+
                 # Transform to simpler format
                 configs = []
                 for item in items:
@@ -86,7 +80,9 @@ class ComposioService:
                 return configs
                 
         except Exception as e:
-            print(f"Error fetching auth configs: {e}")
+            print(f"WARNING: Sign-in setups not loaded: {type(e).__name__} {str(e)[:100]}")
+            if strict:
+                raise
             return []
 
 
@@ -125,7 +121,6 @@ class ComposioService:
             {
                 "name": c.get("toolkit"),
                 "label": c.get("name") or c.get("toolkit", "").replace("_", " ").title(),
-                "icon": TOOLKIT_ICONS.get(c.get("toolkit"), "🔧"),
                 "logo": c.get("toolkit_logo"),
                 "auth_config_id": c.get("id"),
                 "auth_scheme": c.get("auth_scheme"),
@@ -136,13 +131,43 @@ class ComposioService:
         ]
         
     async def get_auth_config_id(self, toolkit: str) -> Optional[str]:
-        """Get auth config ID for a toolkit"""
-        configs = await self.fetch_auth_configs()
-        for c in configs:
-            if c.get("toolkit") == toolkit.lower() and c.get("status") == "ENABLED":
-                return c.get("id")
-        return None
-    
+        """Sign-in setup for an app: the one named in .env first, then any other enabled one"""
+        slug = toolkit.lower()
+        mine = [c for c in await self.fetch_auth_configs() if c.get("toolkit") == slug and c.get("status") == "ENABLED"]
+        preferred = set(self._get_env_enabled_toolkits().values())
+        mine.sort(key=lambda c: c.get("id") not in preferred)
+        return mine[0]["id"] if mine else None
+
+    async def find_app(self, toolkit: str) -> Optional[Dict]:
+        slug = toolkit.lower()
+        return next((a for a in await self.catalog() if a["slug"] == slug), None)
+
+    async def catalog(self) -> List[Dict]:
+        """Every app, with how to connect it and whether it is open to all or on request"""
+        apps = await app_catalog.load(self.client)
+        ready = {c["toolkit"] for c in await self.fetch_auth_configs() if c.get("status") == "ENABLED"}
+        return app_catalog.open_or_request(apps, ready, await integration_requests.added_names())
+
+    async def _create_auth_config(self, app: Dict) -> Optional[str]:
+        """First time anyone picks this app: set up its sign-in. No user's credentials are stored in it."""
+        if app["how"] == "setup":
+            return None
+        async with redis_client.shared_lock(f"auth_config:{app['slug']}", wait=30):
+            await redis_client.delete("composio_auth_configs")
+            await self.fetch_auth_configs(strict=True)  # "couldn't look" must not be taken for "none exists"
+            existing = await self.get_auth_config_id(app["slug"])
+            if existing:
+                return existing
+            if app["how"] == "key":
+                options = {"type": "use_custom_auth", "auth_scheme": app_catalog.key_scheme(app["schemes"]), "credentials": {}}
+            else:
+                options = {"type": "use_composio_managed_auth"} if app["managed"] else \
+                    {"type": "use_custom_auth", "auth_scheme": "DCR_OAUTH", "credentials": {}}
+            created = await asyncio.to_thread(self.client.auth_configs.create, app["slug"], options)
+            await redis_client.delete("composio_auth_configs")
+            print(f"Sign-in set up for {app['slug']}")
+            return created.id
+
     async def initiate_connection(
         self,
         user_id: str,
@@ -156,11 +181,21 @@ class ComposioService:
         if not self.client:
             return {"error": "Composio not configured. Set COMPOSIO_API_KEY."}
         
-        auth_config_id = await self.get_auth_config_id(toolkit)
-        if not auth_config_id:
-            return {"error": f"No auth config found for {toolkit}. Create one at platform.composio.dev/auth-configs"}
-        
+        toolkit = toolkit.lower()
+        app = await self.find_app(toolkit)
+        name = app["name"] if app else toolkit
         try:
+            auth_config_id = await self.get_auth_config_id(toolkit)
+            if not auth_config_id and not app:
+                return {"error": f"There is no integration called {toolkit}."}
+            if not auth_config_id and app["access"] == "request":
+                return {"error": f"{name} is available on request. Request it on the Integrations page."}
+            if not auth_config_id and app["how"] == "none":
+                await self._save_connection_to_db(self._no_auth_id(user_id, toolkit), user_id, toolkit, "", "active")
+                return {"connected": True, "toolkit": toolkit}
+            auth_config_id = auth_config_id or await self._create_auth_config(app)
+            if not auth_config_id:
+                return {"error": f"{name} is available on request. Request it on the Integrations page."}
             # Use Connect Link for hosted authentication
             connection_request = await asyncio.to_thread(
                 self.client.connected_accounts.link,
@@ -185,8 +220,8 @@ class ComposioService:
             }
             
         except Exception as e:
-            print(f"Error initiating connection: {e}")
-            return {"error": str(e)}
+            print(f"ERROR: Could not start connecting {toolkit}: {type(e).__name__} {str(e)[:200]}")
+            return {"error": f"{name} couldn't be connected just now. Please try again."}
     
     async def _save_connection_to_db(
         self,
@@ -209,23 +244,30 @@ class ComposioService:
         try:
             async with async_session() as session:
                 # Check if connection exists
-                result = await session.execute(
+                # One save at a time per user and app: a double click must not leave two rows
+                await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"{user_id}:{toolkit_clean}"))))
+                rows = (await session.execute(
                     select(ToolConnection).where(
                         ToolConnection.user_id == user_id,
                         ToolConnection.toolkit == toolkit_clean
-                    )
-                )
-                existing = result.scalar_one_or_none()
+                    ).order_by(ToolConnection.connected_at.desc())
+                )).scalars().all()
+                existing = next((r for r in rows if r.id == connection_id), rows[0] if rows else None)
+                for extra in rows:
+                    if extra is not existing:
+                        await session.delete(extra)
+                await session.flush()
                 
                 # Use naive datetime for DB (no timezone)
                 now = datetime.utcnow()
                 
                 if existing:
                     # Update existing
+                    if existing.id != connection_id or existing.status != status:
+                        existing.connected_at = now
                     existing.id = connection_id
-                    existing.auth_config_id = auth_config_id
+                    existing.auth_config_id = auth_config_id or existing.auth_config_id
                     existing.status = status
-                    existing.connected_at = now
                 else:
                     # Create new
                     connection = ToolConnection(
@@ -250,14 +292,22 @@ class ComposioService:
         # Then sync with Composio to update statuses
         if self.client:
             try:
-                composio_connections = await asyncio.to_thread(
-                    self.client.connected_accounts.list,
-                    user_ids=[user_id],
-                    statuses=["ACTIVE"]
-                )
-                
+                accounts, cursor = [], None
+                while True:  # one page at a time
+                    page = await asyncio.to_thread(
+                        self.client.connected_accounts.list,
+                        user_ids=[user_id],
+                        statuses=["ACTIVE"],
+                        **({"cursor": cursor} if cursor else {})
+                    )
+                    accounts += page.items
+                    cursor = getattr(page, "next_cursor", None)
+                    if not isinstance(cursor, str) or not cursor or not page.items:
+                        break
+                live = set()
+
                 # Update DB with Composio status
-                for c in composio_connections.items:
+                for c in accounts:
                     # Try to extract toolkit name
                     toolkit = None
                     
@@ -287,15 +337,23 @@ class ComposioService:
                     
                     toolkit = toolkit.lower() if isinstance(toolkit, str) else str(toolkit).lower()
                     conn_id = c.id if hasattr(c, 'id') else str(c)
+                    if toolkit in live:
+                        continue  # a second account for the same app
+                    live.add(toolkit)
                     
                     await self._save_connection_to_db(
                         connection_id=conn_id,
                         user_id=user_id,
                         toolkit=toolkit,
-                        auth_config_id="",
+                        auth_config_id=getattr(getattr(c, "auth_config", None), "id", "") or "",
                         status="active"
                     )
                 
+                # Revoked or expired since: the dashboard should offer to connect it again
+                for row in db_connections:
+                    if row["status"] == "active" and row["toolkit"] not in live and row["id"] != self._no_auth_id(user_id, row["toolkit"]):
+                        await self._mark_expired(user_id, row["id"])
+
                 # Return fresh data
                 db_connections = await self._get_connections_from_db(user_id)
                 
@@ -306,6 +364,13 @@ class ComposioService:
         
         return db_connections
     
+    async def _mark_expired(self, user_id: str, connection_id: str):
+        async with async_session() as session:
+            await session.execute(update(ToolConnection).where(
+                ToolConnection.id == connection_id, ToolConnection.user_id == user_id,
+                ToolConnection.status == "active").values(status="expired"))
+            await session.commit()
+
     async def _get_connections_from_db(self, user_id: str) -> List[Dict]:
         """Get connections from database"""
         try:
@@ -322,6 +387,7 @@ class ComposioService:
                         "id": c.id,
                         "toolkit": c.toolkit,
                         "status": c.status,
+                        "auth_config_id": c.auth_config_id or "",
                         "connected_at": c.connected_at.isoformat() if c.connected_at else None,
                         "last_used_at": c.last_used_at.isoformat() if c.last_used_at else None
                     }
@@ -332,7 +398,7 @@ class ComposioService:
             return []
     
     async def disconnect(self, user_id: str, toolkit: str) -> bool:
-        """Disconnect a toolkit - revoke on Composio AND remove from DB"""
+        """Disconnect a toolkit - revoke on Composio AND remove from DB. False if it is still connected."""
         # 1. Find the connection_id for this user+toolkit
         try:
             async with async_session() as session:
@@ -342,22 +408,24 @@ class ComposioService:
                         ToolConnection.toolkit == toolkit.lower()
                     )
                 )
-                connection = result.scalar_one_or_none()
+                rows = result.scalars().all()
         except Exception as e:
             print(f"Error looking up connection: {e}")
-            connection = None
+            return False
     
-        # 2. Revoke it on Composio's side too, if we have a client + connection id
-        if self.client and connection and connection.id:
+        # 2. Revoke it on Composio's side too. If that fails the app would still be connected
+        # (and come back at the next sync), so nothing is removed here either
+        for connection in rows:
+            if not self.client or connection.id == self._no_auth_id(user_id, toolkit.lower()):
+                continue
             try:
                 await asyncio.to_thread(self.client.connected_accounts.delete, connection.id)
-                print(f"🔌 Revoked Composio connection {connection.id} for {toolkit}")
+                print(f"Revoked Composio connection {connection.id} for {toolkit}")
             except Exception as e:
-                # Don't hard-fail the whole disconnect if Composio's side errors —
-                # e.g. already revoked, or connection.id format differs — but log it
-                # loudly since this is exactly what causes the resync bug.
-                print(f"⚠️ Could not revoke Composio connection {connection.id}: {e}")
-    
+                if getattr(e, "status_code", None) != 404:  # 404: already gone
+                    print(f"WARNING: Could not revoke Composio connection {connection.id}: {type(e).__name__} {str(e)[:120]}")
+                    return False
+
         # 3. Remove the local DB row
         try:
             async with async_session() as session:
@@ -409,10 +477,10 @@ class ComposioService:
             return "active"
         return rows[0]["status"] if rows else "not_connected"
 
-    async def connected_apps(self, user_id: str) -> set:
+    async def connected_apps(self, user_id: str, only_active: bool = False) -> set:
         """Toolkit slugs this user has connected. Empty when unknown: then nothing is filtered."""
         return {c["toolkit"] for c in await self._get_connections_from_db(user_id)
-                if c["status"] in ("active", "pending") and c["toolkit"] != "unknown"}
+                if c["status"] in (("active",) if only_active else ("active", "pending")) and c["toolkit"] != "unknown"}
 
     async def update_connection_last_used(self, user_id: str, toolkit: str):
         """Update last_used_at timestamp for a connection"""
@@ -424,7 +492,7 @@ class ComposioService:
                         ToolConnection.toolkit == toolkit.lower()
                     )
                 )
-                connection = result.scalar_one_or_none()
+                connection = result.scalars().first()
                 
                 if connection:
                     connection.last_used_at = datetime.now(timezone.utc)
@@ -437,72 +505,59 @@ class ComposioService:
         await redis_client.delete("composio_auth_configs")
         return await self.fetch_auth_configs()
 
-    async def ensure_mcp_server(self) -> str:
-        """
-        Build/refresh the shared MCP server using only toolkits that are BOTH
-        ENABLED in the Composio dashboard AND have a non-empty COMPOSIO_AUTH_*
-        value in .env. Self-heals: only (re)creates the server when the
-        enabled toolkit set actually changes.
-        """
+    # ── one tool server per user ────────────────────────────────────────────
+
+    @staticmethod
+    def _no_auth_id(user_id: str, toolkit: str) -> str:
+        """Local id for apps that need no sign-in, so Composio holds no connection for them"""
+        return "noauth-" + hashlib.sha256(f"{user_id}:{toolkit}".encode()).hexdigest()[:24]
+
+    async def agent_connections(self, user_id: str) -> List[Dict]:
+        """The user's working connections: [{"toolkit", "auth_config_id"?}]"""
+        rows = await self._get_connections_from_db(user_id)
+
+        def unclear(r):  # sign-in just finished, or saved by an older version
+            return r["status"] == "pending" or (not r["auth_config_id"] and not r["id"].startswith("noauth-"))
+
+        if any(unclear(r) for r in rows):
+            await redis_client._ensure_connected()
+            if await redis_client.client.set(f"connections_synced:{user_id}", "1", nx=True, ex=30):
+                rows = await self.get_user_connections(user_id)
+        out = {}
+        for r in rows:
+            if r["status"] == "active" and r["toolkit"] != "unknown" and not unclear(r):
+                out[r["toolkit"]] = {"toolkit": r["toolkit"], **({"auth_config_id": r["auth_config_id"]} if r["auth_config_id"] else {})}
+        return [out[t] for t in sorted(out)]
+
+    @staticmethod
+    def fingerprint(connections: List[Dict]) -> str:
+        return hashlib.sha256(json.dumps(connections, sort_keys=True).encode()).hexdigest()[:16]
+
+    async def ensure_user_mcp_server(self, user_id: str, connections: List[Dict]) -> str:
+        """The user's own MCP server, holding exactly the apps they connected. Changed only when those change."""
         if not self.client:
             raise Exception("Composio not configured. Set COMPOSIO_API_KEY.")
-
-        configs = await self.fetch_auth_configs()
-        env_toolkits = self._get_env_enabled_toolkits()  # {toolkit_key: auth_config_id}
-
-        toolkits = [
-            {"toolkit": c["toolkit"], "auth_config_id": c["id"]}
-            for c in configs
-            if c.get("status") == "ENABLED" and c.get("id") in env_toolkits.values()
-        ]
-        if not toolkits:
-            raise Exception("No toolkits are both ENABLED in Composio and set in .env.")
-        # Include auth config IDs: replacing an auth config (same toolkit, new ID)
-        # must rebuild the server, or Composio rejects it with
-        # "Auth config(s) ... bound to this MCP server could not be resolved".
-        fingerprint = ",".join(sorted(f'{t["toolkit"]}:{t["auth_config_id"]}' for t in toolkits))
-        wanted_ids = sorted(t["auth_config_id"] for t in toolkits)
-        cached = await redis_client.get("mcp_server_fingerprint")
-
-        if cached and cached.get("fingerprint") == fingerprint:
+        key, wanted = f"mcp_server:{user_id}", self.fingerprint(connections)
+        cached = await redis_client.get(key)
+        if cached and cached.get("fingerprint") == wanted:
             return cached["server_id"]
+        name = "cpaa-" + hashlib.sha256(user_id.encode()).hexdigest()[:20]
 
-        # Check if a server with our name already exists and matches the fingerprint
-        existing = self.client.mcp.list(name="personal-assistant-mcp")
-        server_id = None
-        for item in existing["items"]:
-            if sorted(getattr(item, "auth_config_ids", None) or []) == wanted_ids:
-                server_id = item.id
-                print(f"🔧 Reusing existing MCP server: {server_id}")
-                break
-
-        if not server_id:
-            # Delete the stale one so the name isn't taken, then create fresh
-            for item in existing["items"]:
+        def apply() -> str:
+            server_id = (cached or {}).get("server_id") or next(
+                (i.id for i in self.client.mcp.list(name=name)["items"] if i.name == name), None)
+            if server_id:
                 try:
-                    self.client.mcp.delete(item.id)
-                    print(f"🗑️ Removed stale MCP server: {item.id}")
-                except Exception as e:
-                    print(f"⚠️ Could not delete stale server {item.id}: {e}")
+                    self.client.mcp.update(server_id, toolkits=connections)
+                    return server_id
+                except Exception as e:  # deleted in the Composio dashboard, for example
+                    print(f"WARNING: Tool server not updated, creating a new one: {type(e).__name__}")
+            return self.client.mcp.create(name, toolkits=connections).id
 
-            server = self.client.mcp.create("personal-assistant-mcp", toolkits=toolkits)
-            server_id = server.id
-            print(f"🔧 Created new MCP server: {server_id}")
-
-            # Cached per-user MCP URLs point at the deleted server; drop them
-            try:
-                await redis_client._ensure_connected()
-                if redis_client.client:
-                    async for key in redis_client.client.scan_iter("user_mcp_url:*"):
-                        await redis_client.client.delete(key)
-            except Exception as e:
-                print(f"⚠ Could not clear cached user MCP URLs: {e}")
-
-        await redis_client.set(
-            "mcp_server_fingerprint",
-            {"fingerprint": fingerprint, "server_id": server_id},
-            ttl=None
-        )
+        server_id = await asyncio.to_thread(apply)
+        await redis_client.set(key, {"fingerprint": wanted, "server_id": server_id}, ttl=None)
+        print(f"Tool server ready with {len(connections)} app(s)")
         return server_id
+
 
 composio_service = ComposioService()

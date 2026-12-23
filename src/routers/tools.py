@@ -1,13 +1,22 @@
 """Tool connection routes - Composio integration"""
 import os
+from typing import Optional
+
+from pydantic import BaseModel
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse
 from src.services.composio_service import composio_service
 from src.services.agent_manager import agent_manager
 from src.routers.auth import get_current_user_dep
-from src.services import audit
+from src.services import app_catalog, audit, integration_requests
 
 router = APIRouter()
+
+
+def connect_callback_url() -> str:
+    """Where the app's sign-in page returns to. Behind nginx, browsers must come back through /api."""
+    frontend = os.getenv("FRONTEND_URL", "").rstrip("/")
+    return f"{frontend}/api/tools/callback" if frontend else "http://localhost:8000/tools/callback"
 
 
 @router.get("/available")
@@ -17,9 +26,56 @@ async def list_available_toolkits():
     return {"toolkits": toolkits}
 
 
+@router.get("/catalog")
+async def search_catalog(q: str = "", category: str = "", access: str = "", offset: int = 0, limit: int = 48):
+    """Every app, most used first. access: open (connect right away) or request; empty for both"""
+    apps = await composio_service.catalog()
+    found = [a for a in app_catalog.search(apps, q[:80], category[:80]) if access in ("", a["access"])]
+    offset, limit = max(0, offset), max(1, min(limit, 1000))
+    page = [{k: v for k, v in a.items() if k not in ("schemes", "managed")} for a in found[offset:offset + limit]]
+    return {"apps": page, "matches": len(found), "total": len(apps), "categories": app_catalog.categories(apps)}
+
+
+class IntegrationRequestBody(BaseModel):
+    name: str
+    reason: Optional[str] = None
+    website: Optional[str] = None
+    docs_url: Optional[str] = None
+    importance: Optional[str] = None  # useful, important, essential
+    frequency: Optional[str] = None  # daily, weekly, monthly, rarely
+    people: Optional[int] = None
+
+
+@router.get("/requests")
+async def list_integration_requests(user: dict = Depends(get_current_user_dep)):
+    """Integrations the user asked for, newest first, with the answer to each"""
+    return {"requests": await integration_requests.list_for(user["sub"])}
+
+
+@router.post("/requests", status_code=201)
+async def request_integration(body: IntegrationRequestBody, user: dict = Depends(get_current_user_dep)):
+    """Ask for an integration that can't be connected yet. Asking again updates the earlier request."""
+    try:
+        row = await integration_requests.create(user["sub"], **body.model_dump())
+    except integration_requests.RequestError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await audit.record(user["sub"], "app.request", row["name"])
+    return row
+
+
+@router.delete("/requests/{request_id}")
+async def withdraw_integration_request(request_id: int, user: dict = Depends(get_current_user_dep)):
+    """Take back one of your own requests"""
+    name = await integration_requests.withdraw(user["sub"], request_id)
+    if not name:
+        raise HTTPException(status_code=404, detail="Request not found")
+    await audit.record(user["sub"], "app.request_withdrawn", name)
+    return {"withdrawn": True}
+
+
 @router.get("/upcoming")
 async def list_upcoming_toolkits():
-    """List all upcoming/coming soon toolkits defined in .env without an auth key"""
+    """Apps listed in .env without an auth config ID. They can be connected too: sign-in is set up on first use."""
     upcoming = composio_service._get_env_upcoming_toolkits()
     return {"upcoming": upcoming}
 
@@ -40,9 +96,7 @@ async def connect_tool(
 ):
     """Initiate connection to a toolkit"""
     user_id = user.get("sub")
-    # Behind nginx the backend sees /tools/..., but browsers must come back through /api
-    frontend = os.getenv("FRONTEND_URL", "").rstrip("/")
-    callback_url = f"{frontend}/api/tools/callback" if frontend.startswith("https") else str(request.url_for("tool_callback"))
+    callback_url = connect_callback_url()
     
     result = await composio_service.initiate_connection(
         user_id=user_id,
@@ -60,28 +114,33 @@ async def connect_tool(
 
 @router.get("/callback", name="tool_callback")
 async def tool_callback(request: Request):
-    """OAuth callback from Composio"""
+    """Where people land after signing in to an app. Composio adds ?status=success or failed."""
+    status = (request.query_params.get("status") or "success").lower()
+    failed = "error" in request.query_params or status not in ("success", "active", "connected", "initiated")
+    title = "Not connected" if failed else "Connected"
+    text = "The sign-in wasn't finished. Close this window and try connecting again." if failed else \
+        "You can close this window and go back to CPAA or WhatsApp."
     html = """
     <!DOCTYPE html>
     <html>
-    <head><title>Connected!</title>
+    <head><title>__TITLE__</title>
     <style>
         body { font-family: Arial; display: flex; justify-content: center; 
                align-items: center; height: 100vh; margin: 0; background: #f5f5f5; }
         .box { text-align: center; padding: 40px; background: white; 
                border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-        h1 { color: #22c55e; }
+        h1 { color: #1c1917; }
     </style>
     </head>
     <body>
         <div class="box">
-            <h1>✅ Tool Connected!</h1>
-            <p>You can close this window.</p>
+            <h1>__TITLE__</h1>
+            <p>__TEXT__</p>
         </div>
     </body>
     </html>
     """
-    return HTMLResponse(content=html)
+    return HTMLResponse(content=html.replace("__TITLE__", title).replace("__TEXT__", text))
 
 
 @router.delete("/disconnect/{toolkit}")
@@ -90,8 +149,10 @@ async def disconnect_tool(toolkit: str, user: dict = Depends(get_current_user_de
     user_id = user.get("sub")
     success = await composio_service.disconnect(user_id, toolkit)
     if not success:
-        raise HTTPException(status_code=404, detail="Connection not found")
+        raise HTTPException(status_code=502, detail="It couldn't be disconnected just now. Please try again.")
     await agent_manager.reset_user_client(user_id)
+    from src.services.trigger_service import trigger_service
+    await trigger_service.app_disconnected(user_id, toolkit)
     await audit.record(user_id, "tool.disconnect", toolkit)
     return {"status": "disconnected", "toolkit": toolkit}
 

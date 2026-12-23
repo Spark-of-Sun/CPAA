@@ -296,15 +296,15 @@ def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None
             index.rank(text, set(index.names), FIND_TOOLS_LIMIT, need=1.0)
         found = found[:2] + [index.tools[n] for n in hits]
         if not found:
-            return ("That app can't do this." if apps_named else "Nothing found. The app may not be connected; "
-                    "the user can connect it on the dashboard.")
+            return ("That app can't do this." if apps_named else "Nothing found. The app may not be connected yet: "
+                    "load connect_app to connect it.")
         registry = tool_context.agent.tool_registry
         if _name(found[0]) in registry.registry:  # it was there all along: don't add more
             return f"You already have {_name(found[0])}. Call it now."
         for t in found:
             if _name(t) not in registry.registry:
                 registry.register_tool(t)
-        print(f"🔎 find_tools({query!r}) -> {[_name(t) for t in found]}")
+        print(f"find_tools({query!r}) -> {[_name(t) for t in found]}")
         rules = {(hints or {}).get(index.app.get(_name(t), _name(t))) for t in found} - {None}
         return "\n".join(["Loaded: " + ", ".join(_name(t) for t in found), *sorted(rules)])
 
@@ -323,7 +323,7 @@ def select_tools(user_id: str, message: str, index: ToolIndex, only: Optional[Se
     if not names:
         names = [n for n in last_used(user_id) if n in index.tools and (not only or index.app[n] in only)]
     chosen = [index.tools[n] for n in names]
-    print(f"🧮 {len(chosen)}/{len(index.tools)} app tools, about {sum(map(tokens_of, chosen)):,} tokens: {', '.join(names) or 'none'}")
+    print(f"{len(chosen)}/{len(index.tools)} app tools, about {sum(map(tokens_of, chosen)):,} tokens: {', '.join(names) or 'none'}")
     if names and is_certain(index, message):
         return chosen
     return chosen + [make_find_tools(user_id, index, local, hints)]

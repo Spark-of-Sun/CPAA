@@ -28,14 +28,23 @@ NOTE_TTL = 60 * 60
 
 # Tools that run inside CPAA and only touch the user's own memories and tasks
 LOCAL_TOOLS = {"memory", "find_tools", "add_task", "list_tasks", "update_task",
-               "search_chat_history", "search_knowledge", "save_knowledge", "check_availability",
+               "search_chat_history", "search_knowledge", "save_knowledge", "check_availability", "connect_app",
                "ask_email_agent", "ask_calendar_agent", "ask_conflict_agent", "ask_extraction_agent", "ask_workspace_agent"}
 
+# Local tools that change something, so a failed turn must not simply be run again
+LOCAL_WRITES = {"memory", "add_task", "update_task", "save_knowledge", "connect_app"}
+
+# Any of these makes a tool a write, whatever its first word is (FIND_REPLACE, FIND_OR_CREATE, CREATE_LIST)
+_WRITES = {"CREATE", "ADD", "INSERT", "UPDATE", "UPSERT", "PATCH", "DELETE", "REMOVE", "REPLACE", "TRASH", "SEND", "SET",
+           "MOVE", "UPLOAD", "EXECUTE", "RUN", "CANCEL", "MERGE", "INVITE", "PUBLISH", "TRANSFER", "REVOKE", "CLEAR"}
 _READ_FIRST = {"GET", "GETS", "LIST", "LISTS", "FETCH", "FETCHES", "SEARCH", "SEARCHES", "FIND", "FINDS",
                "RETRIEVE", "RETRIEVES", "QUERY", "READ", "EXPORT", "DOWNLOAD", "CHECK", "COUNT", "LOOKUP"}
 _RISKY = re.compile(r"^(SEND|ARCHIV|REPL(Y|IES)|FORWARD|DELET|REMOV|TRASH|CLEAR|EMPTY|INVIT|SHAR(E|ING)|UNSHARE|POST|"
-                    r"PUBLISH|CANCEL|PERMISSION|TRANSFER|WIPE|PURGE|REVOKE|EXECUTE|RUN)")
-_PEOPLE_KEY = re.compile(r"attendee|invitee|guest|participant|recipient", re.I)
+                    r"PUBLISH|CANCEL|PERMISSION|TRANSFER|WIPE|PURGE|REVOKE|EXECUTE|RUN|ACLS?$|COLLABORATOR|MEMBER|REFUND|MERG|REPLAC|"
+                    r"PAY(MENT|OUT)?S?$|CHARGE)")
+_SQL_WRITE = re.compile(r"\b(insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into|drop|alter|truncate|grant|revoke|create|"
+                        r"call|execute)\b", re.I)
+_PEOPLE_KEY = re.compile(r"attendee|invitee|guest|participant|recipient|forward", re.I)
 
 HELD = "HELD"
 HELD_MESSAGE = (
@@ -63,6 +72,10 @@ def _has_people(value: Any) -> bool:
     return False
 
 
+def _writes_sql(words: List[str], args: Any) -> bool:
+    return bool({"QUERY", "SQL"} & set(words)) and bool(_SQL_WRITE.search(json.dumps(args, default=str)))
+
+
 def needs_approval(name: str, args: Dict) -> bool:
     if name in LOCAL_TOOLS:
         return False
@@ -70,12 +83,12 @@ def needs_approval(name: str, args: Dict) -> bool:
     if words[0] == "COMPOSIO":  # helper tools; some of them can run any other tool
         return any(w in ("EXECUTE", "BASH", "WORKBENCH", "REMOTE", "MANAGE") for w in words)
     words = words[1:]
-    if words and words[0] in _READ_FIRST:
+    if _writes_sql(words, args):
+        return True
+    if is_read_only(name, args):
         return False
     if any(_RISKY.match(w) for w in words):
         return True
-    if words and words[-1] == "LIST":  # GOOGLECALENDAR_EVENTS_LIST
-        return False
     if ("MESSAGE" in words or "COMMENT" in words) and any(w in ("CREATE", "ADD", "SCHEDULE") for w in words):
         return True
     if "DRAFT" in words:  # saving a draft reaches nobody (SEND_DRAFT is caught above)
@@ -111,6 +124,19 @@ def _people(args: Any) -> set:
     return set()
 
 
+_TARGET_KEY = re.compile(r"(^|_)(ids?|to|cc|bcc|channel|chat|phone|start|repo|owner|path|file|folder|page|database|calendar)(_|$)|"
+                         r"attendee|invitee|recipient|Id$|start_?(date|time)", re.I)
+
+
+def _target(args: Any, key: str = "") -> set:
+    """What an action is aimed at: who, where and when, without the wording"""
+    if isinstance(args, dict):
+        return set().union(*[_target(v, str(k)) for k, v in args.items()], set())
+    if isinstance(args, list):
+        return set().union(*[_target(v, key) for v in args], set())
+    return {f"{key}={args}".lower()} if _TARGET_KEY.search(key) and str(args).lower() not in _EMPTY else set()
+
+
 _CLAIM = re.compile(r"\b(sent|booked|scheduled|created|deleted|cancell?ed|removed|invited|shared|done|set up)\b", re.I)
 _NOT_A_CLAIM = re.compile(r"\bnot\b|n't|\bunable\b|\bbusy\b|clash|conflict|\btaken\b|approv|confirm|waiting|pending|\bonce\b|\bready\b", re.I)
 
@@ -124,12 +150,14 @@ def is_internal(text: str) -> bool:
     return any(k in text for k in ("HELD FOR APPROVAL", "NOT BOOKED:", "ALREADY DONE:"))
 
 
-def is_read_only(name: str) -> bool:
+def is_read_only(name: str, args: Any = None) -> bool:
     words = name.upper().split("_")
     if words[0] == "COMPOSIO":
         return False
     words = words[1:]
-    return bool(words) and (words[0] in _READ_FIRST or (words[-1] == "LIST" and not any(_RISKY.match(w) for w in words)))
+    if not words or _WRITES & set(words) or _writes_sql(words, args):
+        return False
+    return words[0] in _READ_FIRST or (words[-1] == "LIST" and not any(_RISKY.match(w) for w in words))
 
 
 class ToolResultCache:
@@ -189,6 +217,7 @@ class ActionGuard:
         self._clashes: Dict[str, float] = {}
         self._told: Dict[str, float] = {}  # clashes the user already knows about
         self._wrote = False
+        self.changed = False  # something was done that must not be repeated by running the turn again
         self.held: List[Dict] = []     # {"tool", "mcp_name", "args"}
         self.actions: List[Dict] = []  # {"tool", "outcome"} for the audit log
 
@@ -210,7 +239,7 @@ class ActionGuard:
         for kind, n in (("input", u["inputTokens"]), ("output", u.get("outputTokens", 0)), ("cached", cached)):
             metrics.TOKENS.labels(kind).inc(n)
         metrics.TOKENS_PER_REPLY.observe(u["inputTokens"])
-        print(f"🪙 {u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else ""))
+        print(f"{u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else ""))
 
     def _before(self, event: BeforeToolCallEvent):
         name = event.tool_use.get("name", "")
@@ -218,10 +247,10 @@ class ActionGuard:
         args = event.tool_use.get("input") or {}
         if not isinstance(args, dict):
             args = {"input": args}
-        if is_read_only(name):
+        if is_read_only(name, args):
             self._from_cache(event, name, args)
             return
-        if any(d["tool"] == name and _people(d["args"]) == _people(args) for d in self.already_done):
+        if any(d["tool"] == name and _target(d["args"]) == _target(args) for d in self.already_done):
             event.cancel_tool = "ALREADY DONE: this was just carried out after the user approved it. Don't repeat it."
             return
         if name.upper() in _EVENT_TOOLS and not self._asked_about_people:
@@ -249,12 +278,17 @@ class ActionGuard:
 
     def _after(self, event: AfterToolCallEvent):
         name = event.tool_use.get("name", "")
-        if name in LOCAL_TOOLS or event.cancel_message or event.retry:
+        if event.cancel_message or event.retry:
+            return
+        args = event.tool_use.get("input") or {}
+        if name in LOCAL_WRITES or (name not in LOCAL_TOOLS and not is_read_only(name, args)):
+            self.changed = True
+        if name in LOCAL_TOOLS:
             return
         failed = result_failed(event.result)
         event.result = compact_result(event.result)
         metrics.TOOL_CALLS.labels(name.split("_")[0].lower(), "failed" if failed else "success").inc()
-        if is_read_only(name):
+        if is_read_only(name, args):
             if event.tool_use.get("toolUseId") in self._cached:
                 return  # nothing was really called
             if not failed:
@@ -303,7 +337,7 @@ class ActionGuard:
             self._told = json.loads(told) if told else {}
             result_cache.sync(self.user_id, version)
         except Exception as e:
-            print(f"⚠️ Could not load action state: {type(e).__name__}")
+            print(f"WARNING: Could not load action state: {type(e).__name__}")
 
     async def finish(self):
         """Clashes found now may be overridden from the user's next message on, not by the model."""
@@ -314,7 +348,7 @@ class ActionGuard:
             if self._wrote:
                 await note_write(self.user_id)
         except Exception as e:
-            print(f"⚠️ Could not save action state: {type(e).__name__}")
+            print(f"WARNING: Could not save action state: {type(e).__name__}")
 
 
 async def note_write(user_id: str):
@@ -373,7 +407,7 @@ def render(held: List[Dict]) -> str:
 
 
 def parse_answer(text: str) -> Optional[str]:
-    """'yes', 'no', or None for anything else. 👍 is not a yes: daily summaries ask for it."""
+    """'yes', 'no', or None for anything else. A thumbs-up is not a yes: it is too easy to send by habit."""
     t = re.sub(r"[.!,\s]+", " ", (text or "").lower().replace("’", "'")).strip()
     return "yes" if t in _YES else "no" if t in _NO else None
 
@@ -395,19 +429,23 @@ def _load(raw: Optional[str]) -> Any:
         return None
 
 
-async def save_pending(user_id: str, held: List[Dict]):
+async def save_pending(user_id: str, held: List[Dict], asked_at: Optional[float] = None):
+    """asked_at: when the user was shown these. Only a later "yes" counts."""
     await redis_client._ensure_connected()
-    await redis_client.client.set(f"act:{user_id}:pending", _dump(held), ex=PENDING_TTL)
+    await redis_client.client.set(f"act:{user_id}:pending", _dump({"held": held, "asked_at": asked_at or time.time()}), ex=PENDING_TTL)
 
 
-async def take_pending(user_id: str) -> List[Dict]:
-    """Read and remove in one step, so a held action can run at most once."""
+async def take_pending(user_id: str) -> tuple:
+    """(held actions, when they were shown). Read and removed in one step, so each can run at most once."""
     await redis_client._ensure_connected()
     async with redis_client.client.pipeline(transaction=True) as p:
         p.get(f"act:{user_id}:pending")
         p.delete(f"act:{user_id}:pending")
         raw, _ = await p.execute()
-    return _load(raw) or []
+    data = _load(raw) or {}
+    if isinstance(data, list):  # saved by the previous version
+        return data, 0.0
+    return data.get("held") or [], data.get("asked_at") or 0.0
 
 
 async def set_note(user_id: str, note: str):

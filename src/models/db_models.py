@@ -1,6 +1,6 @@
 """SQLAlchemy database models"""
 from datetime import datetime
-from sqlalchemy import Column, String, DateTime, Boolean, JSON, ForeignKey, Text, Integer, Index, UniqueConstraint
+from sqlalchemy import Column, String, DateTime, Boolean, JSON, ForeignKey, Text, Integer, Index, UniqueConstraint, CheckConstraint, func
 from sqlalchemy.orm import relationship
 from src.database import Base
 
@@ -219,3 +219,76 @@ class KnowledgeItem(Base):
     model = Column(String(100), nullable=True)   # which model made the embedding
     embedding = Column(JSON(none_as_null=True), nullable=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+# ── requested integrations (schema `integrations`, see src/services/integration_requests.py) ──
+# Triggers and the `demand` view are in alembic/versions/005_integration_requests.py
+
+def _one_of(column: str, name: str, *values: str) -> CheckConstraint:
+    return CheckConstraint(f"{column} IN ({', '.join(repr(v) for v in values)})", name=name)
+
+
+class RequestedTool(Base):
+    """A tool users asked for, stored once. Status "added" lets everyone connect it."""
+    __tablename__ = "tools"
+    __table_args__ = (UniqueConstraint("name_key", name="uq_tools_name_key"), UniqueConstraint("slug", name="uq_tools_slug"),
+                      Index("ix_tools_status", "status"),
+                      _one_of("status", "ck_tools_status", "new", "reviewing", "planned", "added", "declined"),
+                      _one_of("how", "ck_tools_how", "sign_in", "key", "none", "setup"),
+                      CheckConstraint("name_key <> ''", name="ck_tools_name_key"),
+                      {"schema": "integrations", "comment": "Every requested tool once. Status 'added' lets all users connect it."})
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(100), nullable=False, comment="Name as first requested, or as listed by Composio")
+    name_key = Column(String(100), nullable=False, comment="Letters and digits of the name in lower case, so spellings match")
+    slug = Column(String(100), nullable=True, comment="Composio app; empty for tools Composio doesn't list")
+    category = Column(String(100), nullable=True)
+    how = Column(String(20), nullable=True, comment="How it connects: sign_in, key, none, setup")
+    status = Column(String(20), nullable=False, server_default="new")  # new | reviewing | planned | added | declined
+    answer = Column(Text, nullable=True, comment="Shown to everyone who asked")
+    internal_notes = Column(Text, nullable=True, comment="Never shown to users")
+    decided_by = Column(String(255), nullable=True)
+    decided_at = Column(DateTime(timezone=True), nullable=True, comment="Last status change; set by the database")
+    added_at = Column(DateTime(timezone=True), nullable=True, comment="First opened to everyone; set by the database")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class IntegrationRequest(Base):
+    """One user's request for a tool"""
+    __tablename__ = "requests"
+    __table_args__ = (UniqueConstraint("tool_id", "user_id", name="uq_requests_tool_user"),
+                      Index("ix_requests_user", "user_id", "created_at"),
+                      _one_of("importance", "ck_requests_importance", "useful", "important", "essential"),
+                      _one_of("frequency", "ck_requests_frequency", "daily", "weekly", "monthly", "rarely"),
+                      _one_of("source", "ck_requests_source", "dashboard", "whatsapp"),
+                      CheckConstraint("people BETWEEN 1 AND 100000", name="ck_requests_people"),
+                      {"schema": "integrations", "comment": "One row per user and tool, with what that user told us. Deleted with the user."})
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tool_id = Column(Integer, ForeignKey("integrations.tools.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(String(255), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    reason = Column(Text, nullable=True, comment="What Kai should do with it")
+    website = Column(String(310), nullable=True)
+    docs_url = Column(String(310), nullable=True, comment="API documentation")
+    importance = Column(String(20), nullable=False, server_default="useful")  # useful | important | essential
+    frequency = Column(String(20), nullable=True, comment="How often they use the tool")  # daily | weekly | monthly | rarely
+    people = Column(Integer, nullable=False, server_default="1", comment="How many people would use it")
+    source = Column(String(20), nullable=False, server_default="dashboard")  # dashboard | whatsapp
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class ToolStatusHistory(Base):
+    """Every status change of a requested tool. Written by a database trigger."""
+    __tablename__ = "status_history"
+    __table_args__ = (Index("ix_status_history_tool", "tool_id", "id"),
+                      {"schema": "integrations", "comment": "Every status change, written by a trigger, so edits made in the Neon console are recorded too."})
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    tool_id = Column(Integer, ForeignKey("integrations.tools.id", ondelete="CASCADE"), nullable=False)
+    old_status = Column(String(20), nullable=True, comment="Empty for the first entry")
+    new_status = Column(String(20), nullable=False)
+    answer = Column(Text, nullable=True)
+    changed_by = Column(String(255), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

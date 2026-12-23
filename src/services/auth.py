@@ -72,7 +72,7 @@ oauth.register(
     name="login",
     client_id=_client_id,
     client_secret=_client_secret,
-    client_kwargs={"scope": "openid profile email"},
+    client_kwargs={"scope": "openid profile email", "timeout": 10},
     server_metadata_url=_metadata,
 )
 

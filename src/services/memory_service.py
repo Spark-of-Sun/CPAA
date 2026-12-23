@@ -1,9 +1,14 @@
 """Mem0 Memory Service for agent long-term memory"""
 import os
 import asyncio
+import threading
+import time
 from typing import Optional, List, Dict
+import httpx
 from mem0 import MemoryClient
-from src.services.redis_client import redis_client
+from mem0.exceptions import MemoryNotFoundError
+
+TIMEOUT = 10  # seconds; a chat reply waits for the memory search
 
 
 class MemoryService:
@@ -14,17 +19,31 @@ class MemoryService:
     
     def __init__(self):
         self.client: Optional[MemoryClient] = None
-        self._init_client()
+        self._lock = threading.Lock()
+        self._retry_at = 0.0
     
-    def _init_client(self):
-        """Initialize Mem0 client"""
-        api_key = os.getenv("MEM0_API_KEY")
-        if api_key:
-            self.client = MemoryClient(api_key=api_key)
-            print("✅ Mem0 memory client initialized")
-        else:
-            print("⚠️ MEM0_API_KEY not set - memory disabled")
-    
+    def _connect(self):
+        with self._lock:
+            if self.client:
+                return self.client
+            api_key = os.getenv("MEM0_API_KEY")
+            if not api_key:
+                return None
+            if time.monotonic() < self._retry_at:
+                raise ConnectionError("Mem0 was unreachable a moment ago")
+            try:
+                self.client = MemoryClient(api_key=api_key, client=httpx.Client(timeout=TIMEOUT))
+            except Exception:
+                self._retry_at = time.monotonic() + 30
+                raise
+            print("Mem0 memory client initialized")
+            return self.client
+
+    async def ready(self) -> Optional[MemoryClient]:
+        """The client, connected on first use: Mem0 being down must not stop the app from starting.
+        None when memory isn't set up; raises when Mem0 can't be reached."""
+        return self.client or await asyncio.to_thread(self._connect)
+
     async def store_memory(
         self,
         user_id: str,
@@ -32,22 +51,21 @@ class MemoryService:
         metadata: Optional[Dict] = None
     ) -> Optional[str]:
         """Store a memory for a user without blocking event loop"""
-        if not self.client:
-            return None
-        
         try:
+            client = await self.ready()
+            if not client:
+                return None
             messages = [{"role": "user", "content": content}]
             result = await asyncio.to_thread(
-                self.client.add,
+                client.add,
                 messages=messages,
                 user_id=user_id,
-                metadata=metadata or {}
+                metadata=metadata or {},
+                # Keep the text as written and wait for it. By default Mem0 only queues the
+                # save, so the memory is missing from the list for a while.
+                infer=False,
+                async_mode=False,
             )
-            # Invalidate Redis memory cache for this user
-            try:
-                await redis_client.delete(f"mem0:{user_id}:all")
-            except Exception:
-                pass
             return result
         except Exception as e:
             print(f"Error storing memory: {e}")
@@ -57,81 +75,66 @@ class MemoryService:
         self,
         user_id: str,
         query: str,
-        limit: int = 5
+        limit: int = 5,
+        strict: bool = False
     ) -> List[Dict]:
-        """Search memories relevant to a query without blocking event loop"""
-        if not self.client:
-            return []
-        
+        """Search memories relevant to a query. Chat carries on without them if Mem0 fails;
+        strict=True raises instead, so the dashboard can say so."""
         try:
+            client = await self.ready()
+            if not client:
+                return []
             results = await asyncio.to_thread(
-                self.client.search,
+                client.search,
                 query=query,
                 filters={"user_id": user_id},
                 top_k=limit
             )
             return results.get("results", []) if isinstance(results, dict) else results
         except Exception as e:
-            # Silently fail - memory is optional
+            print(f"WARNING: Memory search failed: {type(e).__name__}")
+            if strict:
+                raise
             return []
     
     async def get_all_memories(self, user_id: str) -> List[Dict]:
-        """Get all memories for a user with Redis caching"""
-        if not self.client:
-            return []
-        
-        cache_key = f"mem0:{user_id}:all"
+        """Get all memories for a user. Raises if Mem0 can't be reached."""
         try:
-            cached = await redis_client.get(cache_key)
-            if cached is not None and isinstance(cached, list):
-                return cached
-        except Exception:
-            pass
-        
-        try:
+            client = await self.ready()
+            if not client:
+                return []
             # mem0ai>=1.0 (v2 API) requires filters instead of a bare user_id
-            results = await asyncio.to_thread(self.client.get_all, filters={"user_id": user_id})
+            results = await asyncio.to_thread(client.get_all, filters={"user_id": user_id})
             mem_list = results.get("results", []) if isinstance(results, dict) else results
-            try:
-                await redis_client.set(cache_key, mem_list, ttl=300)
-            except Exception:
-                pass
             return mem_list
         except Exception as e:
-            # Silently fail - memory is optional
-            return []
+            print(f"ERROR: Could not load memories: {type(e).__name__}")
+            raise
     
     async def delete_memory(self, memory_id: str, user_id: str) -> bool:
-        """Delete one of this user's memories. False if it isn't theirs."""
-        if not self.client:
-            return False
-        
+        """Delete one of this user's memories. False if it isn't theirs; raises if Mem0 can't be reached."""
         try:
-            mem = await asyncio.to_thread(self.client.get, memory_id)
+            client = await self.ready()
+            if not client:
+                return False
+            mem = await asyncio.to_thread(client.get, memory_id)
             if (mem or {}).get("user_id") != user_id:
                 return False
-            await asyncio.to_thread(self.client.delete, memory_id=memory_id)
-            if user_id:
-                try:
-                    await redis_client.delete(f"mem0:{user_id}:all")
-                except Exception:
-                    pass
+            await asyncio.to_thread(client.delete, memory_id=memory_id)
             return True
         except Exception as e:
-            print(f"Error deleting memory: {e}")
-            return False
+            if isinstance(e, MemoryNotFoundError):
+                return False
+            print(f"ERROR: Could not delete a memory: {type(e).__name__}")
+            raise
     
     async def delete_all_memories(self, user_id: str) -> bool:
         """Delete all memories for a user"""
-        if not self.client:
-            return False
-        
         try:
-            await asyncio.to_thread(self.client.delete_all, user_id=user_id)
-            try:
-                await redis_client.delete(f"mem0:{user_id}:all")
-            except Exception:
-                pass
+            client = await self.ready()
+            if not client:
+                return False
+            await asyncio.to_thread(client.delete_all, user_id=user_id)
             return True
         except Exception as e:
             print(f"Error deleting all memories: {e}")

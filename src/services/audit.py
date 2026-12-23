@@ -19,7 +19,7 @@ async def record(user_id: Optional[str], action: str, target: Optional[str] = No
                            outcome=outcome[:20], created_at=datetime.utcnow()))
             await s.commit()
     except Exception as e:
-        print(f"⚠️ Audit log write failed ({action}): {type(e).__name__}")
+        print(f"WARNING: Audit log write failed ({action}): {type(e).__name__}")
 
 
 async def list_for(user_id: str, limit: int = 50, before_id: Optional[int] = None) -> List[Dict]:

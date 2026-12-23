@@ -2,13 +2,13 @@
 import os
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from src.routers.auth import get_current_user_dep
 from src.services.trigger_service import MODE, trigger_service
 from src.services.triggers import settings as tsettings
-from src.services.triggers.config import FREE_DEFAULTS, PRO_LIMITS, SURVEY_CHOICES, SURVEY_QUESTIONS
+from src.services.triggers.config import FREE_DEFAULTS, PRO_LIMITS, SURVEY_CHOICES, SURVEY_QUESTIONS, TOOLKIT_DEFAULTS
 from src.services.triggers.log import tlog
 
 router = APIRouter()        # mounted at /triggers
@@ -23,7 +23,7 @@ def _http(e: Exception) -> HTTPException:
 
 
 async def _connected_toolkits(uid: str) -> List[str]:
-    """Toolkits the user has connected (Composio lookup takes ~4s, so cached 2 min)."""
+    """Toolkits the user has connected (Composio lookup takes ~4s, so cached 30 s)."""
     from src.services.triggers import store
     import json as _json
     key = f"trg:{uid}:connected"
@@ -33,10 +33,11 @@ async def _connected_toolkits(uid: str) -> List[str]:
     try:
         from src.services.composio_service import composio_service
         conns = await composio_service.get_user_connections(uid)
-        result = sorted({(c.get("toolkit") or "").lower() for c in conns if c.get("toolkit")})
+        result = sorted({(c.get("toolkit") or "").lower() for c in conns if c.get("toolkit") and c.get("status") == "active"})
     except Exception:
         return []
-    await store.set_str(key, _json.dumps(result), ttl=120)
+    if result:
+        await store.set_str(key, _json.dumps(result), ttl=30)
     return result
 
 
@@ -58,6 +59,7 @@ async def get_survey(user: dict = Depends(get_current_user_dep)):
         "questions": SURVEY_QUESTIONS,
         "toolkits": await _connected_toolkits(uid),
         "current": cfg.get("survey"),
+        "toolkit_defaults": TOOLKIT_DEFAULTS,
     }
 
 
@@ -66,14 +68,15 @@ async def submit_survey(body: SurveyAnswers, user: dict = Depends(get_current_us
     uid = user.get("sub")
     try:
         tsettings.validate_survey(body.answers, body.toolkits)
-        _, cfg = await tsettings.load(uid)
         from datetime import datetime, timezone
-        cfg["survey"] = {
-            "answers": body.answers,
-            "toolkits": {**(cfg.get("survey") or {}).get("toolkits", {}), **body.toolkits},
-            "completed_at": datetime.now(timezone.utc).isoformat(),
-        }
-        await tsettings.save(uid, cfg)
+        async with tsettings.editing(uid):
+            _, cfg = await tsettings.load(uid, strict=True)
+            cfg["survey"] = {
+                "answers": body.answers,
+                "toolkits": {**(cfg.get("survey") or {}).get("toolkits", {}), **body.toolkits},
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            }
+            await tsettings.save(uid, cfg)
         return {"status": "saved", "survey": cfg["survey"]}
     except Exception as e:
         raise _http(e)
@@ -97,9 +100,10 @@ async def get_settings(user: dict = Depends(get_current_user_dep)):
 async def update_settings(patch: Dict, user: dict = Depends(get_current_user_dep)):
     uid = user.get("sub")
     try:
-        tier, cfg = await tsettings.load(uid, await trigger_service._phone(uid))
-        new = tsettings.apply_patch(tier, cfg, patch)
-        await tsettings.save(uid, new)
+        async with tsettings.editing(uid):
+            tier, cfg = await tsettings.load(uid, await trigger_service._phone(uid), strict=True)
+            new = tsettings.apply_patch(tier, cfg, patch)
+            await tsettings.save(uid, new)
         return {"status": "saved", "settings": new}
     except Exception as e:
         raise _http(e)
@@ -129,7 +133,7 @@ async def recent(user: dict = Depends(get_current_user_dep)):
 # ── Composio webhook (production; also works with `composio dev triggers listen --forward`) ──
 
 @webhook_router.post("/composio")
-async def composio_webhook(request: Request):
+async def composio_webhook(request: Request, background_tasks: BackgroundTasks):
     body = await request.body()
     secret = os.getenv("COMPOSIO_WEBHOOK_SECRET", "").strip()
     if MODE == "production" and not secret:
@@ -144,6 +148,5 @@ async def composio_webhook(request: Request):
     if (result.get("raw_payload") or {}).get("type", "composio.trigger.message") != "composio.trigger.message":
         tlog.info(f"ignored non-trigger webhook {(result.get('raw_payload') or {}).get('type')}")
         return {"status": "ignored"}
-    import asyncio
-    asyncio.create_task(trigger_service.handle_event(dict(result["payload"])))
+    background_tasks.add_task(trigger_service.handle_event, dict(result["payload"]))
     return {"status": "ok"}
