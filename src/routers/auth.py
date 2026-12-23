@@ -1,9 +1,12 @@
 """Auth0 authentication routes"""
 import os
+
+import httpx
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 from src.services.auth import PROVIDER, oauth, get_logout_url
 from src.services import audit
+from src.services.user_service import free_email
 from src.database import async_session
 from src.models.db_models import User
 from src.config import settings
@@ -11,6 +14,12 @@ from sqlalchemy import func, select
 from datetime import datetime
 
 router = APIRouter()
+
+
+def _sign_in_unavailable(e: Exception) -> RedirectResponse:
+    """The sign-in provider can't be reached: go back to the site, which says so"""
+    print(f"WARNING: Sign-in provider not reachable: {type(e).__name__}")
+    return RedirectResponse(url=f"{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/dashboard?signin=unavailable")
 
 
 @router.get("/login")
@@ -29,7 +38,12 @@ async def login(request: Request):
         if request.headers.get("x-forwarded-proto") == "https" and redirect_uri.startswith("http://"):
             redirect_uri = redirect_uri.replace("http://", "https://", 1)
 
-    return await oauth.login.authorize_redirect(request, redirect_uri)
+    for last_try in (False, True):
+        try:
+            return await oauth.login.authorize_redirect(request, redirect_uri)
+        except httpx.TransportError as e:  # slow or dropped connection
+            if last_try:
+                return _sign_in_unavailable(e)
 
 
 async def _existing_account(user_id: str, email: str | None, verified) -> str:
@@ -74,9 +88,13 @@ async def callback(request: Request):
                     )
                     user = result.scalar_one_or_none()
                     
+                    # Only a confirmed address is stored, so nobody can sit on someone else's
+                    confirmed = str(userinfo.get("email_verified")).lower() == "true"
+                    stored = await free_email(session, user_id, email) if confirmed else (user.email if user else None)
+
                     if user:
                         # Update existing user
-                        user.email = email
+                        user.email = stored
                         user.name = name
                         user.picture = picture
                         user.last_active_at = datetime.utcnow()
@@ -84,7 +102,7 @@ async def callback(request: Request):
                         # Create new user
                         user = User(
                             id=user_id,
-                            email=email,
+                            email=stored,
                             name=name,
                             picture=picture,
                             created_at=datetime.utcnow(),
@@ -93,9 +111,9 @@ async def callback(request: Request):
                         session.add(user)
                     
                     await session.commit()
-                    print(f"✅ User saved to DB: {user_id}")
+                    print(f"User saved to DB: {user_id}")
             except Exception as e:
-                print(f"❌ Error saving user to DB: {e}")
+                print(f"ERROR: Could not save user to DB: {e}")
 
         await audit.record(user_id, "login")
 
@@ -104,6 +122,8 @@ async def callback(request: Request):
 
     except HTTPException:
         raise
+    except httpx.TransportError as e:
+        return _sign_in_unavailable(e)
     except Exception as e:
         print("AUTH ERROR:", str(e))
         raise HTTPException(status_code=400, detail="Authentication failed")

@@ -11,6 +11,7 @@ from src.config import settings
 from src.services.agent_manager import agent_manager
 from src.services import metrics, prefilter
 from src.services.rate_limit import hit
+from src.services.triggers import store as trigger_store
 from src.services.redis_client import redis_client
 from src.models.user import WhatsAppMessage
 
@@ -53,7 +54,7 @@ def verify_signature(body: bytes, header: str | None):
     secret = settings.whatsapp_app_secret.strip()
     if not secret:
         if settings.is_production:
-            print("❌ WHATSAPP_APP_SECRET missing in production; rejecting message")
+            print("ERROR: WHATSAPP_APP_SECRET missing in production; rejecting message")
             raise HTTPException(status_code=503, detail="Webhook not configured")
         return  # MODE=local: the emulator doesn't sign
     expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
@@ -78,7 +79,7 @@ async def receive_webhook(request: Request, background_tasks: BackgroundTasks):
     allowed = [m for m in messages if m.from_number and await prefilter.allow(m.from_number, m.text)]
     if not allowed:
         metrics.DROPPED.inc()
-        print(f"🚫 Dropped message from unverified number …{messages[0].from_number[-4:]}")
+        print(f"Dropped message from unverified number …{messages[0].from_number[-4:]}")
         return {"status": "ignored"}  # still 200, or Meta would keep re-sending it
 
     fresh = [m for m in allowed if await _first_delivery(m)]
@@ -95,19 +96,24 @@ async def _first_delivery(message: WhatsAppMessage) -> bool:
         await redis_client._ensure_connected()
         if await redis_client.client.set(f"wa:msg:{message.message_id}", "1", nx=True, ex=24 * 3600):
             return True
-        print(f"🔁 Duplicate WhatsApp delivery ignored ({message.message_id[-10:]})")
+        print(f"Duplicate WhatsApp delivery ignored ({message.message_id[-10:]})")
         return False
     except Exception as e:
-        print(f"⚠️ Duplicate check skipped: {e}")
+        print(f"WARNING: Duplicate check skipped: {e}")
         return True
 
 
 def extract_messages(data: dict) -> list[WhatsAppMessage]:
-    """All messages in a WhatsApp webhook payload (status updates are ignored)"""
+    """All messages in a WhatsApp webhook payload. Failed deliveries are logged: Meta accepts a
+    message first and only reports here that it couldn't be delivered."""
     out = []
     try:
         for entry in data.get("entry") or []:
             for change in entry.get("changes") or []:
+                for st in (change.get("value") or {}).get("statuses") or []:
+                    if st.get("status") == "failed":
+                        why = (st.get("errors") or [{}])[0]
+                        print(f"ERROR: WhatsApp did not deliver to …{str(st.get('recipient_id'))[-4:]}: {why.get('code')} {why.get('title')}")
                 for msg in (change.get("value") or {}).get("messages") or []:
                     out.append(WhatsAppMessage(
                         from_number=msg.get("from"),
@@ -117,13 +123,31 @@ def extract_messages(data: dict) -> list[WhatsAppMessage]:
                         message_type=msg.get("type", "text"),
                     ))
     except (AttributeError, TypeError, ValueError) as e:
-        print(f"⚠️ Unreadable webhook payload: {type(e).__name__}")
+        print(f"WARNING: Unreadable webhook payload: {type(e).__name__}")
     return out
+
+
+async def deliver_held(phone: str, user_id: str | None = None):
+    """Any message from a linked number reopens WhatsApp's 24-hour window: note it, and send what was held."""
+    try:
+        from src.services.trigger_service import trigger_service
+        from src.services.whatsapp_linking import whatsapp_linking
+        user_id = user_id or await whatsapp_linking.get_auth0_user_for_phone(phone)
+        if not user_id:
+            return
+        held = await trigger_service.note_inbound(user_id)
+        for n, text in enumerate(held):
+            if not await send_whatsapp_message(phone, text):
+                for unsent in held[n:]:  # keep them for the next message
+                    await trigger_store.hold(user_id, unsent)
+                break
+    except Exception as e:
+        print(f"WARNING: Held messages not delivered: {type(e).__name__}")
 
 
 async def process_message(message: WhatsAppMessage):
     """Process incoming message with the agent"""
-    print(f"📥 Message from …{message.from_number[-4:]} ({len(message.text or '')} chars)")
+    print(f"Message from …{message.from_number[-4:]} ({len(message.text or '')} chars)")
 
     if not await hit(f"wa:{message.from_number}", settings.whatsapp_rate_limit_per_minute):
         if await hit(f"wa-notice:{message.from_number}", 1):  # say so once a minute
@@ -131,7 +155,8 @@ async def process_message(message: WhatsAppMessage):
         return
 
     if not message.text:
-        print("⚠️ Non-text message, skipping")
+        print("WARNING: Non-text message, skipping")
+        await deliver_held(message.from_number)  # a voice note or photo also keeps alerts on
         await send_whatsapp_message(
             message.from_number,
             "I can only process text messages for now.",
@@ -152,6 +177,7 @@ async def process_message(message: WhatsAppMessage):
         if linking_response is not None:
             if linking_response:
                 await send_whatsapp_message(message.from_number, linking_response)
+            await deliver_held(message.from_number)  # just linked by code: their chat is open now
             return
 
         # Check if user is linked - get their Auth0 user ID for tools
@@ -163,18 +189,12 @@ async def process_message(message: WhatsAppMessage):
             return
         user_id = auth0_user_id
 
-        # Triggers: this message reopens the WhatsApp 24h window; deliver anything held
-        try:
-            from src.services.trigger_service import trigger_service
-            for held_text in await trigger_service.note_inbound(user_id):
-                await send_whatsapp_message(message.from_number, held_text)
-        except Exception as e:
-            print(f"⚠️ Trigger inbound bookkeeping failed: {e}")
+        await deliver_held(message.from_number, user_id)
 
         # Handle help command
         if message.text.strip().lower() == "help":
             help_text = get_help_message()
-            print("📤 Sending help message")
+            print("Sending help message")
             await send_whatsapp_message(message.from_number, help_text)
             return
 
@@ -184,17 +204,18 @@ async def process_message(message: WhatsAppMessage):
             return
 
         # Process with agent
-        print("🤖 Processing with agent...")
+        print("Processing with agent...")
         response = await agent_manager.process_message(
             user_id=user_id,
             message=message.text,
+            received_at=message.received_at,
         )
-        print(f"📤 Agent replied ({len(response)} chars)")
+        print(f"Agent replied ({len(response)} chars)")
 
     except Exception as e:
         # Only agent/logic errors land here (send errors are handled inside
         # send_whatsapp_message), so this fallback message is accurate.
-        print(f"❌ Error processing message: {e}")
+        print(f"ERROR: Could not process message: {e}")
         print(traceback.format_exc())
         await send_whatsapp_message(
             message.from_number,
@@ -256,7 +277,7 @@ async def _send_part(to: str, text: str) -> bool:
         try:
             r = await _http_client_local.post(emulator + path, json=payload)
             if r.status_code == 200:
-                print(f"🧪 Delivered to emulator (…{to[-4:]})")
+                print(f"Delivered to emulator (…{to[-4:]})")
                 return True
         except httpx.HTTPError:
             pass  # not running: use Meta
@@ -265,10 +286,10 @@ async def _send_part(to: str, text: str) -> bool:
         response = await _http_client.post(
             "https://graph.facebook.com" + path, json=payload, headers={"Authorization": f"Bearer {ACCESS_TOKEN}"})
         response.raise_for_status()
-        print(f"✅ Message sent to …{to[-4:]}")
+        print(f"Message sent to …{to[-4:]}")
         return True
     except httpx.HTTPStatusError as e:
-        print(f"❌ WhatsApp API error {e.response.status_code}: {e.response.text}")
+        print(f"ERROR: WhatsApp API error {e.response.status_code}: {e.response.text}")
     except httpx.RequestError as e:
-        print(f"❌ WhatsApp network error: {type(e).__name__}: {e}")
+        print(f"ERROR: WhatsApp network error: {type(e).__name__}: {e}")
     return False

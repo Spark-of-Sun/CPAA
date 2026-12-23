@@ -67,6 +67,10 @@ TOOLKIT_PROFILES = {
 }
 GENERIC_TRIGGER_CAP = 6
 
+# Apps whose alerts are high priority unless the user picks something else. A meeting can't wait
+# for the next ranking round, so while the priority is "high" these skip it and alert at once.
+TOOLKIT_DEFAULTS = {"zoom": "high", "googlemeet": "high"}
+
 
 def kind_of(toolkit: str) -> str:
     t = (toolkit or "").lower()

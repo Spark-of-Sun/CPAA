@@ -77,7 +77,7 @@ def check(call: Callable[[Dict], str], slot: Slot, attendees: List[str], tz: Zon
         text = call({"items": ids, "time_min": day.isoformat(), "time_max": (day + timedelta(days=3)).isoformat(), "timezone": tz.key})
         cals = _calendars(json.loads(re.search(r"\{.*\}", text, re.S).group(0)))
     except Exception as e:
-        print(f"⚠️ Availability check failed: {type(e).__name__}")
+        print(f"WARNING: Availability check failed: {type(e).__name__}")
         return unknown
     if not cals:
         return unknown

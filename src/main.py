@@ -32,7 +32,7 @@ async def lifespan(app: FastAPI):
         if settings.secret_key == "change-me-in-production":
             raise RuntimeError("Set SECRET_KEY before running with MODE=production")
         if not settings.whatsapp_app_secret:
-            print("⚠️ WHATSAPP_APP_SECRET is not set: incoming WhatsApp messages will be rejected")
+            print("WARNING: WHATSAPP_APP_SECRET is not set: incoming WhatsApp messages will be rejected")
     # Agent turns run in worker threads (they mostly wait on Bedrock/Composio)
     from concurrent.futures import ThreadPoolExecutor
     asyncio.get_running_loop().set_default_executor(
@@ -45,14 +45,15 @@ async def lifespan(app: FastAPI):
     # Task reminders
     task_scheduler.start()
     
-    print("🚀 Personal Agent API started")
+    print("Personal Agent API started")
     yield
     # Shutdown
     task_scheduler.stop()
     await trigger_service.stop()
+    await agent_manager.close()
     await webhook.close_http_client()
     await redis_client.disconnect()
-    print("👋 Personal Agent API shutdown")
+    print("Personal Agent API shutdown")
 
 
 app = FastAPI(

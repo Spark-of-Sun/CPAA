@@ -1,110 +1,88 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
+import Link from "next/link"
 import { api, LinkingStatus } from "@/lib/api"
+import { errorText, NETWORK_ERROR } from "@/lib/errors"
+import { whatsappUrl } from "@/lib/whatsapp"
 import { useGuest } from "@/contexts/guest-context"
+import { ConfirmDialog, ErrorState, Loading, Notice, PageHeader, Panel, RowList, Section, Status } from "@/components/dashboard/page"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Badge } from "@/components/ui/badge"
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp"
-import { Separator } from "@/components/ui/separator"
+import { Label } from "@/components/ui/label"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog"
+import { cn } from "@/lib/utils"
 import { toast } from "sonner"
-import {
-  Loader2,
-  ArrowLeft,
-  MessageSquare,
-  ShieldCheck,
-  ExternalLink,
-  Copy,
-  Sparkles,
-  AlertTriangle,
-  Search,
-  ChevronDown,
-  Info
-} from "lucide-react"
-import Link from "next/link"
+import { ChevronDown, Copy, ExternalLink, Loader2 } from "lucide-react"
 
 interface Country {
   name: string
   code: string
   dialCode: string
-  flag: string
 }
 
 const COUNTRIES: Country[] = [
-  { name: "India", code: "IN", dialCode: "91", flag: "🇮🇳" },
-  { name: "United States", code: "US", dialCode: "1", flag: "🇺🇸" },
-  { name: "United Kingdom", code: "GB", dialCode: "44", flag: "🇬🇧" },
-  { name: "Canada", code: "CA", dialCode: "1", flag: "🇨🇦" },
-  { name: "Australia", code: "AU", dialCode: "61", flag: "🇦🇺" },
-  { name: "Germany", code: "DE", dialCode: "49", flag: "🇩🇪" },
-  { name: "France", code: "FR", dialCode: "33", flag: "🇫🇷" },
-  { name: "United Arab Emirates", code: "AE", dialCode: "971", flag: "🇦🇪" },
-  { name: "Singapore", code: "SG", dialCode: "65", flag: "🇸🇬" },
-  { name: "Saudi Arabia", code: "SA", dialCode: "966", flag: "🇸🇦" },
-  { name: "Japan", code: "JP", dialCode: "81", flag: "🇯🇵" },
-  { name: "Brazil", code: "BR", dialCode: "55", flag: "🇧🇷" },
-  { name: "Mexico", code: "MX", dialCode: "52", flag: "🇲🇽" },
-  { name: "Spain", code: "ES", dialCode: "34", flag: "🇪🇸" },
-  { name: "Italy", code: "IT", dialCode: "39", flag: "🇮🇹" },
-  { name: "Netherlands", code: "NL", dialCode: "31", flag: "🇳🇱" },
-  { name: "Switzerland", code: "CH", dialCode: "41", flag: "🇨🇭" },
-  { name: "Sweden", code: "SE", dialCode: "46", flag: "🇸🇪" },
-  { name: "Norway", code: "NO", dialCode: "47", flag: "🇳🇴" },
-  { name: "Denmark", code: "DK", dialCode: "45", flag: "🇩🇰" },
-  { name: "Ireland", code: "IE", dialCode: "353", flag: "🇮🇪" },
-  { name: "New Zealand", code: "NZ", dialCode: "64", flag: "🇳🇿" },
-  { name: "South Africa", code: "ZA", dialCode: "27", flag: "🇿🇦" },
-  { name: "Nigeria", code: "NG", dialCode: "234", flag: "🇳🇬" },
-  { name: "Kenya", code: "KE", dialCode: "254", flag: "🇰🇪" },
-  { name: "Egypt", code: "EG", dialCode: "20", flag: "🇪🇬" },
-  { name: "Turkey", code: "TR", dialCode: "90", flag: "🇹🇷" },
-  { name: "Pakistan", code: "PK", dialCode: "92", flag: "🇵🇰" },
-  { name: "Bangladesh", code: "BD", dialCode: "880", flag: "🇧🇩" },
-  { name: "Indonesia", code: "ID", dialCode: "62", flag: "🇮🇩" },
-  { name: "Malaysia", code: "MY", dialCode: "60", flag: "🇲🇾" },
-  { name: "Philippines", code: "PH", dialCode: "63", flag: "🇵🇭" },
-  { name: "Vietnam", code: "VN", dialCode: "84", flag: "🇻🇳" },
-  { name: "Thailand", code: "TH", dialCode: "66", flag: "🇹🇭" },
-  { name: "South Korea", code: "KR", dialCode: "82", flag: "🇰🇷" },
-  { name: "China", code: "CN", dialCode: "86", flag: "🇨🇳" },
-  { name: "Hong Kong", code: "HK", dialCode: "852", flag: "🇭🇰" },
-  { name: "Taiwan", code: "TW", dialCode: "886", flag: "🇹🇼" },
-  { name: "Israel", code: "IL", dialCode: "972", flag: "🇮🇱" },
-  { name: "Qatar", code: "QA", dialCode: "974", flag: "🇶🇦" },
-  { name: "Kuwait", code: "KW", dialCode: "965", flag: "🇰🇼" },
-  { name: "Oman", code: "OM", dialCode: "968", flag: "🇴🇲" },
-  { name: "Bahrain", code: "BH", dialCode: "973", flag: "🇧🇭" },
-  { name: "Argentina", code: "AR", dialCode: "54", flag: "🇦🇷" },
-  { name: "Chile", code: "CL", dialCode: "56", flag: "🇨🇱" },
-  { name: "Colombia", code: "CO", dialCode: "57", flag: "🇨🇴" },
-  { name: "Poland", code: "PL", dialCode: "48", flag: "🇵🇱" },
-  { name: "Portugal", code: "PT", dialCode: "351", flag: "🇵🇹" },
-  { name: "Belgium", code: "BE", dialCode: "32", flag: "🇧🇪" },
-  { name: "Austria", code: "AT", dialCode: "43", flag: "🇦🇹" },
-  { name: "Finland", code: "FI", dialCode: "358", flag: "🇫🇮" },
-  { name: "Greece", code: "GR", dialCode: "30", flag: "🇬🇷" },
-  { name: "Czech Republic", code: "CZ", dialCode: "420", flag: "🇨🇿" },
-  { name: "Sri Lanka", code: "LK", dialCode: "94", flag: "🇱🇰" },
-  { name: "Nepal", code: "NP", dialCode: "977", flag: "🇳🇵" },
+  { name: "India", code: "IN", dialCode: "91" },
+  { name: "United States", code: "US", dialCode: "1" },
+  { name: "United Kingdom", code: "GB", dialCode: "44" },
+  { name: "Canada", code: "CA", dialCode: "1" },
+  { name: "Australia", code: "AU", dialCode: "61" },
+  { name: "Germany", code: "DE", dialCode: "49" },
+  { name: "France", code: "FR", dialCode: "33" },
+  { name: "United Arab Emirates", code: "AE", dialCode: "971" },
+  { name: "Singapore", code: "SG", dialCode: "65" },
+  { name: "Saudi Arabia", code: "SA", dialCode: "966" },
+  { name: "Japan", code: "JP", dialCode: "81" },
+  { name: "Brazil", code: "BR", dialCode: "55" },
+  { name: "Mexico", code: "MX", dialCode: "52" },
+  { name: "Spain", code: "ES", dialCode: "34" },
+  { name: "Italy", code: "IT", dialCode: "39" },
+  { name: "Netherlands", code: "NL", dialCode: "31" },
+  { name: "Switzerland", code: "CH", dialCode: "41" },
+  { name: "Sweden", code: "SE", dialCode: "46" },
+  { name: "Norway", code: "NO", dialCode: "47" },
+  { name: "Denmark", code: "DK", dialCode: "45" },
+  { name: "Ireland", code: "IE", dialCode: "353" },
+  { name: "New Zealand", code: "NZ", dialCode: "64" },
+  { name: "South Africa", code: "ZA", dialCode: "27" },
+  { name: "Nigeria", code: "NG", dialCode: "234" },
+  { name: "Kenya", code: "KE", dialCode: "254" },
+  { name: "Egypt", code: "EG", dialCode: "20" },
+  { name: "Turkey", code: "TR", dialCode: "90" },
+  { name: "Pakistan", code: "PK", dialCode: "92" },
+  { name: "Bangladesh", code: "BD", dialCode: "880" },
+  { name: "Indonesia", code: "ID", dialCode: "62" },
+  { name: "Malaysia", code: "MY", dialCode: "60" },
+  { name: "Philippines", code: "PH", dialCode: "63" },
+  { name: "Vietnam", code: "VN", dialCode: "84" },
+  { name: "Thailand", code: "TH", dialCode: "66" },
+  { name: "South Korea", code: "KR", dialCode: "82" },
+  { name: "China", code: "CN", dialCode: "86" },
+  { name: "Hong Kong", code: "HK", dialCode: "852" },
+  { name: "Taiwan", code: "TW", dialCode: "886" },
+  { name: "Israel", code: "IL", dialCode: "972" },
+  { name: "Qatar", code: "QA", dialCode: "974" },
+  { name: "Kuwait", code: "KW", dialCode: "965" },
+  { name: "Oman", code: "OM", dialCode: "968" },
+  { name: "Bahrain", code: "BH", dialCode: "973" },
+  { name: "Argentina", code: "AR", dialCode: "54" },
+  { name: "Chile", code: "CL", dialCode: "56" },
+  { name: "Colombia", code: "CO", dialCode: "57" },
+  { name: "Poland", code: "PL", dialCode: "48" },
+  { name: "Portugal", code: "PT", dialCode: "351" },
+  { name: "Belgium", code: "BE", dialCode: "32" },
+  { name: "Austria", code: "AT", dialCode: "43" },
+  { name: "Finland", code: "FI", dialCode: "358" },
+  { name: "Greece", code: "GR", dialCode: "30" },
+  { name: "Czech Republic", code: "CZ", dialCode: "420" },
+  { name: "Sri Lanka", code: "LK", dialCode: "94" },
+  { name: "Nepal", code: "NP", dialCode: "977" },
 ]
 
 export default function WhatsAppPage() {
-  const { isGuest, requireAuth } = useGuest()
+  const { isGuest, requireAuth, refreshLinking } = useGuest()
   const [status, setStatus] = useState<LinkingStatus | null>(null)
   const [selectedCountry, setSelectedCountry] = useState<Country>(COUNTRIES[0])
   const [localPhone, setLocalPhone] = useState("")
@@ -117,10 +95,30 @@ export default function WhatsAppPage() {
   const [pageLoading, setPageLoading] = useState(true)
   const [resendCooldown, setResendCooldown] = useState(0)
   const [linkCode, setLinkCode] = useState("")
+  const [failed, setFailed] = useState(false)
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const res = await api.getLinkingStatus()
+      setFailed(!res.ok)
+      if (res.ok) setStatus(await res.json())
+    } catch {
+      setFailed(true)
+    } finally {
+      setPageLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
-    loadStatus()
-  }, [])
+    if (isGuest) setPageLoading(false)
+    else loadStatus()
+  }, [isGuest, loadStatus])
+
+  // Keep the sidebar and header in step
+  const linked = status?.linked
+  useEffect(() => {
+    if (linked !== undefined) refreshLinking()
+  }, [linked, refreshLinking])
 
   useEffect(() => {
     let timer: NodeJS.Timeout
@@ -146,7 +144,7 @@ export default function WhatsAppPage() {
         if (s?.linked) {
           setLinkCode("")
           setStatus(s)
-          toast.success("WhatsApp successfully linked!")
+          toast.success("WhatsApp linked")
         }
       } catch {
         // try again on the next round
@@ -157,7 +155,7 @@ export default function WhatsAppPage() {
 
   const getLinkCode = async () => {
     if (isGuest) {
-      requireAuth(undefined, { title: "Sign In to Link WhatsApp", action: "get a linking code" })
+      requireAuth(undefined, { title: "Sign in to link WhatsApp", action: "get a linking code" })
       return
     }
     setLoading(true)
@@ -165,49 +163,37 @@ export default function WhatsAppPage() {
       const res = await api.generateLinkCode()
       const data = await res.json()
       if (res.ok) setLinkCode(data.code)
-      else toast.error(data.detail || "Could not create a code")
+      else toast.error(data.detail || "A code couldn’t be created. Try again.")
     } catch {
-      toast.error("Network error. Please try again.")
+      toast.error(NETWORK_ERROR)
     } finally {
       setLoading(false)
     }
   }
 
-  const loadStatus = async () => {
-    try {
-      const res = await api.getLinkingStatus()
-      if (res.ok) {
-        setStatus(await res.json())
-      }
-    } catch {
-      // fallback
-    } finally {
-      setPageLoading(false)
-    }
-  }
-
   const computeFullPhone = () => {
-    const cleanDigits = localPhone.replace(/[^0-9]/g, "")
-    if (!cleanDigits) return ""
-    // If the entered number already starts with the dial code, don't duplicate it
-    if (cleanDigits.startsWith(selectedCountry.dialCode) && cleanDigits.length > selectedCountry.dialCode.length + 6) {
-      return cleanDigits
-    }
-    return `${selectedCountry.dialCode}${cleanDigits}`
+    const typed = localPhone.trim()
+    const digits = typed.replace(/[^0-9]/g, "")
+    if (!digits) return ""
+    // +44… or 0044… is already a full number, whichever country is selected
+    if (typed.startsWith("+")) return digits
+    if (digits.startsWith("00")) return digits.slice(2)
+    // The leading 0 is only dialled inside the country, except in Italy where it belongs to the number
+    return `${selectedCountry.dialCode}${selectedCountry.code === "IT" ? digits : digits.replace(/^0/, "")}`
   }
 
   const sendOTP = async () => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In to Link WhatsApp",
-        action: "send an OTP and link your WhatsApp number",
+        title: "Sign in to link WhatsApp",
+        action: "link your WhatsApp number",
       })
       return
     }
 
     const cleanPhone = computeFullPhone()
     if (!cleanPhone || cleanPhone.length < 8) {
-      toast.error("Please enter a valid phone number")
+      toast.error("Enter a valid phone number")
       return
     }
 
@@ -218,15 +204,15 @@ export default function WhatsAppPage() {
         setFullPhone(cleanPhone)
         setStep("otp")
         setResendCooldown(30)
-        toast.success("Verification code sent!", {
+        toast.success("Code sent", {
           description: `Check your WhatsApp messages at +${cleanPhone}`
         })
       } else {
         const data = await res.json()
-        toast.error(data.detail || "Failed to send verification code")
+        toast.error(data.detail || "The code couldn’t be sent. Try again.")
       }
     } catch {
-      toast.error("Network error. Please try again.")
+      toast.error(NETWORK_ERROR)
     } finally {
       setLoading(false)
     }
@@ -235,14 +221,14 @@ export default function WhatsAppPage() {
   const verifyOTP = async () => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In to Verify WhatsApp",
-        action: "verify your phone number and connect your agent",
+        title: "Sign in to link WhatsApp",
+        action: "link your number",
       })
       return
     }
 
     if (otp.length !== 6) {
-      toast.error("Please enter the complete 6-digit code")
+      toast.error("Enter all 6 digits of the code")
       return
     }
 
@@ -250,8 +236,8 @@ export default function WhatsAppPage() {
     try {
       const res = await api.verifyOTP(fullPhone, otp)
       if (res.ok) {
-        toast.success("WhatsApp successfully linked!", {
-          description: "You can now message your CPAA agent on WhatsApp."
+        toast.success("WhatsApp linked", {
+          description: "You can now message Kai."
         })
         setStep("phone")
         setLocalPhone("")
@@ -260,10 +246,10 @@ export default function WhatsAppPage() {
         loadStatus()
       } else {
         const data = await res.json()
-        toast.error(data.detail || "Invalid verification code")
+        toast.error(data.detail || "That code isn’t right. Check it and try again.")
       }
     } catch {
-      toast.error("Verification failed. Please try again.")
+      toast.error(NETWORK_ERROR)
     } finally {
       setLoading(false)
     }
@@ -272,7 +258,7 @@ export default function WhatsAppPage() {
   const unlink = async () => {
     if (isGuest) {
       requireAuth(undefined, {
-        title: "Sign In Required",
+        title: "Sign in to continue",
         action: "manage WhatsApp account settings",
       })
       return
@@ -282,13 +268,13 @@ export default function WhatsAppPage() {
     try {
       const res = await api.unlinkWhatsApp()
       if (res.ok) {
-        toast.success("WhatsApp number unlinked.")
+        toast.success("WhatsApp unlinked")
         loadStatus()
       } else {
-        toast.error("Failed to unlink number")
+        toast.error(await errorText(res))
       }
     } catch {
-      toast.error("Error unlinking WhatsApp")
+      toast.error(NETWORK_ERROR)
     } finally {
       setLoading(false)
     }
@@ -296,7 +282,7 @@ export default function WhatsAppPage() {
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text)
-    toast.success("Copied to clipboard!")
+    toast.success("Copied")
   }
 
   const filteredCountries = COUNTRIES.filter((c) => {
@@ -310,429 +296,179 @@ export default function WhatsAppPage() {
   })
 
   const quickCommands = [
-    { title: "Morning Brief", cmd: "What is my agenda today and any urgent emails?" },
-    { title: "Schedule Sync", cmd: "Schedule 30 mins with alex@example.com tomorrow afternoon" },
-    { title: "Inbox Check", cmd: "Summarize top 3 unread emails with action items" },
-    { title: "Add Memory", cmd: "Remember that I prefer meeting notes sent via email" },
+    { title: "Plan the day", cmd: "What is my agenda today and any urgent emails?" },
+    { title: "Book a meeting", cmd: "Schedule 30 mins with alex@example.com tomorrow afternoon" },
+    { title: "Catch up on email", cmd: "Summarize top 3 unread emails with action items" },
+    { title: "Save a preference", cmd: "Remember that I prefer meeting notes sent via email" },
   ]
 
-  if (pageLoading) {
+  if (pageLoading) return <Loading label="Checking WhatsApp" />
+
+  const header = (
+    <PageHeader title="WhatsApp" description="Link the number you want to talk to Kai from. Alerts and reminders arrive there too."
+      actions={status?.linked && <Status tone="success">Linked</Status>} />
+  )
+
+  if (failed) {
     return (
-      <div className="flex h-64 items-center justify-center">
-        <Loader2 className="size-8 animate-spin text-muted-foreground" />
+      <div className="max-w-3xl space-y-8">
+        {header}
+        <ErrorState message="Your WhatsApp link couldn’t be checked." onRetry={loadStatus} />
+      </div>
+    )
+  }
+
+  if (status?.linked) {
+    return (
+      <div className="max-w-3xl space-y-10">
+        {header}
+        <Panel className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xl font-semibold tabular-nums">{status.phone_number}</p>
+            {status.linked_at && (
+              <p className="text-muted-foreground mt-0.5 text-sm">
+                Linked on {new Date(status.linked_at).toLocaleDateString(undefined, { dateStyle: "long" })}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <Button asChild>
+              <a href={whatsappUrl(status.assistant_number)} target="_blank" rel="noreferrer">Open WhatsApp <ExternalLink /></a>
+            </Button>
+            <ConfirmDialog
+              trigger={<Button variant="outline" disabled={loading}>{loading && <Loader2 className="animate-spin" />} Unlink</Button>}
+              title="Unlink this number?" description="Alerts stop, and you can’t chat with Kai on WhatsApp until you link a number again."
+              confirmLabel="Unlink number" onConfirm={unlink} />
+          </div>
+        </Panel>
+
+        <Section title="Things to try" description="Copy one and send it to Kai.">
+          <RowList>
+            {quickCommands.map((q) => (
+              <li key={q.title} className="flex items-center justify-between gap-4 p-4">
+                <div className="min-w-0">
+                  <p className="font-medium">{q.title}</p>
+                  <p className="text-muted-foreground text-sm break-words">{q.cmd}</p>
+                </div>
+                <Button variant="ghost" size="icon-sm" aria-label={`Copy: ${q.title}`} onClick={() => copyToClipboard(q.cmd)}><Copy /></Button>
+              </li>
+            ))}
+          </RowList>
+        </Section>
+        <p className="text-muted-foreground text-sm">Messages travel through Meta’s official WhatsApp Business Cloud API.</p>
+      </div>
+    )
+  }
+
+  if (step === "otp") {
+    return (
+      <div className="max-w-3xl space-y-8">
+        {header}
+        <Panel className="space-y-6 sm:p-7">
+          <div className="space-y-1.5">
+            <Label htmlFor="otp" className="text-base font-semibold">Enter your code</Label>
+            <p className="text-muted-foreground text-sm">
+              We sent 6 digits to <span className="text-foreground font-medium">+{fullPhone}</span> on WhatsApp. The code lasts 10 minutes.
+            </p>
+          </div>
+          <InputOTP id="otp" maxLength={6} value={otp} onChange={setOtp} onComplete={verifyOTP}>
+            <InputOTPGroup className="gap-2">
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <InputOTPSlot key={i} index={i} className="size-11 rounded-md border text-lg font-semibold first:rounded-md last:rounded-md" />
+              ))}
+            </InputOTPGroup>
+          </InputOTP>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={verifyOTP} disabled={loading || otp.length !== 6}>
+              {loading && <Loader2 className="animate-spin" />} Link number
+            </Button>
+            <Button variant="outline" disabled={loading} onClick={() => { setStep("phone"); setOtp("") }}>Change number</Button>
+            <Button variant="ghost" onClick={sendOTP} disabled={loading || resendCooldown > 0}>
+              {resendCooldown > 0 ? `Send again in ${resendCooldown}s` : "Send again"}
+            </Button>
+          </div>
+        </Panel>
       </div>
     )
   }
 
   return (
     <div className="max-w-3xl space-y-8">
-      {/* Top Breadcrumb & Heading */}
-      <div>
-        <Link
-          href="/dashboard"
-          className="inline-flex items-center text-xs font-medium text-muted-foreground hover:text-foreground mb-3 transition-colors"
-        >
-          <ArrowLeft className="mr-1.5 size-3.5" />
-          Back to Overview
-        </Link>
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight">WhatsApp</h1>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Link your WhatsApp phone number to chat, receive alerts, and automate actions.
-            </p>
-          </div>
-          {status?.linked && (
-            <Badge variant="outline" className="border-emerald-500/30 text-emerald-400 bg-emerald-500/10 px-3 py-1 text-xs">
-              <span className="size-2 rounded-full bg-emerald-500 mr-1.5 animate-pulse" />
-              Connected
-            </Badge>
-          )}
+      {header}
+
+      <Notice title="Ask for access first" action={<Button asChild variant="outline" size="sm"><Link href="/request-access">Request access</Link></Button>}>
+        During the pilot, WhatsApp only delivers codes to numbers we have added to our test list.
+      </Notice>
+
+      <Panel className="space-y-5 sm:p-7">
+        <div className="space-y-1.5">
+          <Label htmlFor="phone" className="text-base font-semibold">Your WhatsApp number</Label>
+          <p className="text-muted-foreground text-sm">We send a code there to check the number is yours.</p>
         </div>
-      </div>
-
-      <Separator className="bg-border/60" />
-
-      {status?.linked ? (
-        /* CONNECTED STATE */
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 dark:bg-emerald-950/20 p-6 md:p-8 backdrop-blur-md">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="flex items-start gap-4">
-                <div className="size-12 rounded-2xl bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/10">
-                  <MessageSquare className="size-6" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xl font-bold text-foreground">{status.phone_number}</h3>
-                    <Badge variant="secondary" className="bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-[10px]">
-                      Verified
-                    </Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    {status.linked_at 
-                      ? `Linked on ${new Date(status.linked_at).toLocaleDateString(undefined, { dateStyle: 'long' })}`
-                      : "Active 2-way conversation stream"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <Button
-                  asChild
-                  size="default"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md shadow-emerald-600/20"
-                >
-                  <a
-                    href={`https://wa.me/${String(status.phone_number ?? '').replace(/\+/g, '')}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="flex items-center gap-2"
-                  >
-                    <MessageSquare className="size-4" />
-                    <span>Open in WhatsApp</span>
-                    <ExternalLink className="size-3.5 opacity-80" />
-                  </a>
-                </Button>
-
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button variant="outline" size="default" className="text-destructive hover:bg-destructive/10 hover:text-destructive border-border">
-                      Unlink
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Unlink WhatsApp number?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        You will stop receiving notifications and won&apos;t be able to chat with your CPAA agent on WhatsApp until you link a number again.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={unlink} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                        {loading && <Loader2 className="mr-2 size-4 animate-spin" />}
-                        Unlink WhatsApp
-                      </AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Command Reference */}
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-semibold text-base text-foreground flex items-center gap-2">
-                  <Sparkles className="size-4 text-primary" />
-                  Try In WhatsApp Right Now
-                </h3>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Send any of these sample messages to test your agent&apos;s capabilities.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3 pt-1">
-              {quickCommands.map((q) => (
-                <div
-                  key={q.title}
-                  onClick={() => copyToClipboard(q.cmd)}
-                  className="p-3.5 rounded-xl border border-border/50 bg-muted/20 hover:bg-muted/60 transition-all cursor-pointer group flex items-start justify-between"
-                >
-                  <div>
-                    <span className="text-xs font-semibold text-foreground group-hover:text-primary transition-colors">
-                      {q.title}
-                    </span>
-                    <p className="text-xs text-muted-foreground mt-1">&ldquo;{q.cmd}&rdquo;</p>
-                  </div>
-                  <Copy className="size-3.5 text-muted-foreground group-hover:text-foreground shrink-0 mt-1" />
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Security Note */}
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-4 flex items-center gap-3 text-xs text-muted-foreground">
-            <ShieldCheck className="size-4 text-emerald-400 shrink-0" />
-            <span>Messages are delivered through the official Meta WhatsApp Business Cloud API.</span>
-          </div>
-        </div>
-      ) : step === "phone" ? (
-        /* ENTER PHONE STEP */
-        <div className="space-y-6">
-          {/* Stepper Indicator */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2">
-              <span className="size-6 rounded-full bg-primary text-primary-foreground text-xs flex items-center justify-center font-bold">1</span>
-              <span className="text-xs font-semibold text-foreground">Phone Number</span>
-            </div>
-            <div className="w-12 h-px bg-border/60" />
-            <div className="flex items-center gap-2 text-muted-foreground">
-              <span className="size-6 rounded-full bg-muted text-muted-foreground text-xs flex items-center justify-center font-bold">2</span>
-              <span className="text-xs font-medium">Verify OTP</span>
-            </div>
-          </div>
-
-          {/* Tag / Notice: Before you connect WhatsApp number please contact developer to request access */}
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-3.5">
-              <div className="size-9 rounded-xl bg-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0 mt-0.5">
-                <AlertTriangle className="size-5" />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300 bg-amber-500/20 text-[10px] font-bold uppercase tracking-wider">
-                    Access Notice
-                  </Badge>
-                  <h4 className="text-sm font-bold text-foreground">Whitelist Verification Required</h4>
-                </div>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  Before you connect your WhatsApp number, please contact developer to request access. Your phone number must be added to the Meta WhatsApp Cloud API test roster to receive verification OTPs.
-                </p>
-              </div>
-            </div>
-            <Button asChild size="sm" variant="outline" className="border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 shrink-0">
-              <Link href="/contact">
-                Request Access <ExternalLink className="size-3.5 ml-1.5 opacity-70" />
-              </Link>
-            </Button>
-          </div>
-
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 md:p-8 space-y-6">
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="phone" className="text-sm font-semibold">
-                  WhatsApp Phone Number
-                </Label>
-                {/* Access Tag */}
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400 bg-amber-500/15 px-2.5 py-0.5 rounded-full border border-amber-500/20">
-                  <Info className="size-3" />
-                  Contact developer to request access first
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Popover open={countryOpen} onOpenChange={setCountryOpen}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="outline" className="justify-between sm:w-36"
+                aria-label={`Country code: ${selectedCountry.name}, +${selectedCountry.dialCode}`}>
+                <span className="flex items-center gap-2">
+                  {selectedCountry.code} +{selectedCountry.dialCode}
                 </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Select your country and enter your WhatsApp subscriber phone number.
-              </p>
-
-              {/* Searchable Country Picker + Phone Input */}
-              <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
-                {/* Country Code Picker Popover */}
-                <Popover open={countryOpen} onOpenChange={setCountryOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      role="combobox"
-                      aria-expanded={countryOpen}
-                      className="h-11 px-3 justify-between gap-2 border-border/80 font-mono text-sm shrink-0 sm:w-44 bg-muted/20 hover:bg-muted/40"
-                    >
-                      <div className="flex items-center gap-2 truncate">
-                        <span className="text-lg leading-none">{selectedCountry.flag}</span>
-                        <span className="font-semibold text-foreground">+{selectedCountry.dialCode}</span>
-                        <span className="text-xs text-muted-foreground font-sans truncate">({selectedCountry.code})</span>
-                      </div>
-                      <ChevronDown className="size-3.5 opacity-50 shrink-0" />
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent align="start" className="w-[320px] p-2 bg-popover/95 backdrop-blur-md border border-border shadow-2xl z-50">
-                    <div className="space-y-2">
-                      <div className="relative">
-                        <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-                        <Input
-                          placeholder="Search country or code (e.g. India, 91, US)..."
-                          value={countrySearch}
-                          onChange={(e) => setCountrySearch(e.target.value)}
-                          className="pl-8 h-9 text-xs"
-                          autoFocus
-                        />
-                      </div>
-                      <ScrollArea className="h-64 pr-2">
-                        <div className="space-y-1">
-                          {filteredCountries.map((c) => (
-                            <button
-                              key={c.code + "-" + c.dialCode}
-                              type="button"
-                              onClick={() => {
-                                setSelectedCountry(c)
-                                setCountryOpen(false)
-                                setCountrySearch("")
-                              }}
-                              className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs hover:bg-muted transition-colors text-left ${
-                                selectedCountry.code === c.code && selectedCountry.dialCode === c.dialCode
-                                  ? "bg-primary/10 text-primary font-medium"
-                                  : "text-foreground"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2 truncate">
-                                <span className="text-base">{c.flag}</span>
-                                <span className="truncate">{c.name}</span>
-                              </div>
-                              <span className="font-mono text-muted-foreground shrink-0 ml-2">+{c.dialCode}</span>
-                            </button>
-                          ))}
-                          {filteredCountries.length === 0 && (
-                            <p className="text-center text-xs text-muted-foreground py-4">No country found</p>
-                          )}
-                        </div>
-                      </ScrollArea>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-
-                {/* Local Phone Input */}
-                <div className="relative flex-1">
-                  <Input
-                    id="phone"
-                    type="tel"
-                    placeholder="e.g. 9876543210"
-                    value={localPhone}
-                    onChange={(e) => setLocalPhone(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && sendOTP()}
-                    className="font-mono text-base tracking-wide h-11"
-                  />
-                </div>
-
-                <Button
-                  onClick={sendOTP}
-                  disabled={loading || !localPhone.trim()}
-                  className="bg-primary text-primary-foreground font-semibold px-6 shadow-sm h-11 shrink-0"
-                >
-                  {loading && <Loader2 className="mr-2 size-4 animate-spin" />}
-                  Send Code
-                </Button>
-              </div>
-              <button
-                type="button"
-                disabled={loading || computeFullPhone().length < 8}
-                onClick={() => {
-                  setFullPhone(computeFullPhone())
-                  setStep("otp")
-                }}
-                className="text-xs font-medium text-primary underline-offset-2 hover:underline disabled:opacity-50 disabled:no-underline"
-              >
-                I have a code (sent after messaging &ldquo;otp&rdquo; on WhatsApp)
-              </button>
-
-              {localPhone.trim() && (
-                <p className="text-[11px] text-muted-foreground pt-1">
-                  Full WhatsApp international number: <span className="font-mono font-semibold text-foreground">+{computeFullPhone()}</span>
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 space-y-3">
-            <h4 className="text-sm font-semibold">Or link from WhatsApp</h4>
-            {linkCode ? (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Send this code to the assistant on WhatsApp within 10 minutes. This page updates by itself.
-                </p>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-3xl font-bold tracking-[0.3em]">{linkCode}</span>
-                  <Button variant="outline" size="sm" onClick={() => copyToClipboard(linkCode)}>
-                    <Copy className="size-3.5 mr-1.5" /> Copy
-                  </Button>
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground">
-                  Get a 6-digit code here and send it to the assistant from the number you want to link.
-                </p>
-                <Button variant="outline" onClick={getLinkCode} disabled={loading}>Get a code</Button>
-              </>
-            )}
-          </div>
-
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-5 space-y-3">
-            <h4 className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <ShieldCheck className="size-4 text-emerald-400" />
-              Privacy & Authentication Notice
-            </h4>
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              We send a one-time verification passcode directly to your WhatsApp to ensure you are the verified owner of the account. Your phone number is strictly used for authentication and delivering your requested tasks.
-            </p>
-          </div>
+                <ChevronDown className="opacity-60" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 p-2">
+              <Input aria-label="Search countries" placeholder="Search by country or code" value={countrySearch} autoFocus
+                onChange={(e) => setCountrySearch(e.target.value)} />
+              <ScrollArea className="mt-2 h-64">
+                {filteredCountries.map((c) => (
+                  <button key={c.code} type="button"
+                    onClick={() => { setSelectedCountry(c); setCountryOpen(false); setCountrySearch("") }}
+                    className={cn("hover:bg-accent flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm focus-visible:-outline-offset-2",
+                      selectedCountry.code === c.code && "bg-secondary font-semibold")}>
+                    <span aria-hidden="true" className="text-muted-foreground w-6 text-xs">{c.code}</span>
+                    <span className="min-w-0 flex-1 truncate">{c.name}</span>
+                    <span className="text-muted-foreground tabular-nums">+{c.dialCode}</span>
+                  </button>
+                ))}
+                {filteredCountries.length === 0 && <p className="text-muted-foreground py-6 text-center text-sm">No country found</p>}
+              </ScrollArea>
+            </PopoverContent>
+          </Popover>
+          <Input id="phone" type="tel" autoComplete="tel-national" placeholder="98765 43210" value={localPhone} className="flex-1"
+            onChange={(e) => setLocalPhone(e.target.value)} onKeyDown={(e) => e.key === "Enter" && sendOTP()} />
+          <Button onClick={sendOTP} disabled={loading || !localPhone.trim()}>
+            {loading && <Loader2 className="animate-spin" />} Send code
+          </Button>
         </div>
-      ) : (
-        /* ENTER OTP STEP */
-        <div className="space-y-6">
-          {/* Stepper Indicator */}
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 text-emerald-400">
-              <span className="size-6 rounded-full bg-emerald-500/20 text-emerald-400 text-xs flex items-center justify-center font-bold">✓</span>
-              <span className="text-xs font-semibold">Phone Number</span>
-            </div>
-            <div className="w-12 h-px bg-border/60" />
-            <div className="flex items-center gap-2">
-              <span className="size-6 rounded-full bg-primary text-primary-foreground text-xs flex items-center justify-center font-bold">2</span>
-              <span className="text-xs font-semibold text-foreground">Verify OTP</span>
-            </div>
-          </div>
+        {localPhone.trim() && <p className="text-muted-foreground text-sm">We’ll use <span className="text-foreground font-medium tabular-nums">+{computeFullPhone()}</span></p>}
+        <Button type="button" variant="link" className="h-auto p-0 text-left whitespace-normal" disabled={loading || computeFullPhone().length < 8}
+          onClick={() => { setFullPhone(computeFullPhone()); setStep("otp") }}>
+          I have a code (sent after messaging “otp” on WhatsApp)
+        </Button>
+      </Panel>
 
-          <div className="rounded-2xl border border-border/70 bg-card/40 p-6 md:p-8 space-y-6">
-            <div className="space-y-2">
-              <Label className="text-sm font-semibold">Verification Passcode</Label>
-              <p className="text-xs text-muted-foreground">
-                Enter the 6-digit passcode delivered to WhatsApp at <span className="font-mono font-semibold text-foreground">+{fullPhone}</span>.
-              </p>
-
-              <div className="pt-3 pb-2 flex justify-start">
-                <InputOTP maxLength={6} value={otp} onChange={setOtp} onComplete={verifyOTP}>
-                  <InputOTPGroup className="gap-2">
-                    <InputOTPSlot index={0} className="size-11 rounded-lg text-lg border-border" />
-                    <InputOTPSlot index={1} className="size-11 rounded-lg text-lg border-border" />
-                    <InputOTPSlot index={2} className="size-11 rounded-lg text-lg border-border" />
-                    <InputOTPSlot index={3} className="size-11 rounded-lg text-lg border-border" />
-                    <InputOTPSlot index={4} className="size-11 rounded-lg text-lg border-border" />
-                    <InputOTPSlot index={5} className="size-11 rounded-lg text-lg border-border" />
-                  </InputOTPGroup>
-                </InputOTP>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3 pt-2">
-              <Button
-                onClick={verifyOTP}
-                disabled={loading || otp.length !== 6}
-                className="bg-primary text-primary-foreground font-semibold px-6 shadow-sm"
-              >
-                {loading && <Loader2 className="mr-2 size-4 animate-spin" />}
-                Confirm & Connect
-              </Button>
-
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setStep("phone")
-                  setOtp("")
-                }}
-                disabled={loading}
-              >
-                Change Number
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={sendOTP}
-                disabled={loading || resendCooldown > 0}
-                className="text-xs text-muted-foreground hover:text-foreground ml-auto"
-              >
-                {resendCooldown > 0 ? (
-                  `Resend code in ${resendCooldown}s`
-                ) : (
-                  "Resend Code"
-                )}
-              </Button>
-            </div>
-          </div>
+      <Panel className="space-y-4 sm:p-7">
+        <div>
+          <h2 className="font-semibold">Or link from WhatsApp</h2>
+          <p className="text-muted-foreground mt-1 text-sm">
+            {linkCode
+              ? "Send this code to Kai within 10 minutes, from the number you want to link. This page updates by itself."
+              : "Get a 6-digit code here, then send it to Kai from the number you want to link."}
+          </p>
         </div>
-      )}
+        {linkCode ? (
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="text-3xl font-semibold tracking-[0.2em] tabular-nums">{linkCode}</span>
+            <Button variant="outline" size="sm" onClick={() => copyToClipboard(linkCode)}><Copy /> Copy code</Button>
+          </div>
+        ) : (
+          <Button variant="outline" onClick={getLinkCode} disabled={loading}>Get a code</Button>
+        )}
+      </Panel>
+
+      <p className="text-muted-foreground max-w-prose text-sm leading-relaxed">
+        Your number is used only to check it’s you and to deliver what you ask for.
+      </p>
     </div>
   )
 }

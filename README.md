@@ -5,7 +5,7 @@ chat and other apps, keeps your tasks, and alerts you when something urgent arri
 is called **Kai**.
 
 > **You:** Email priya@example.com that the review moved to Thursday
-> **Kai:** ✋ Please confirm: *Gmail: send email* … Reply *yes* to go ahead, or *no* to cancel.
+> **Kai:** Please confirm: *Gmail: send email* … Reply *yes* to go ahead, or *no* to cancel.
 > **You:** yes
 > **Kai:** Sent!
 
@@ -20,7 +20,7 @@ is called **Kai**.
 
 ## What it does
 
-- **Core apps:** Gmail, Google Calendar, Google Meet and Slack. Any other Composio app can be added in the settings.
+- **Apps:** users search everything Composio offers. The 500 most used apps (`APP_CATALOG_LIMIT`) are open to all, and the rest are available on request. They search by name or category, and connect on the dashboard or by writing "connect Spotify" on WhatsApp. Sign-in is set up automatically the first time an app is chosen. Tools that aren't listed can be requested too.
 - **Approval first:** sending, inviting, sharing and deleting wait for your *yes*. This is enforced in code.
 - **Scheduling:** checks calendars before booking and suggests free times when there is a clash.
 - **Tasks:** added in chat or on the dashboard, or found in your emails. Reminders arrive on WhatsApp.
@@ -40,7 +40,7 @@ Six layers, each with one job:
 | User interface | WhatsApp (Meta Cloud API), Next.js dashboard | Chat, settings, tasks and history |
 | API gateway | Cloudflare Tunnel, nginx, rate limiter | HTTPS, routing, limits |
 | Application | FastAPI, Python | Signature checks, verified numbers, approvals, tasks, alerts |
-| Integration | Composio (MCP) | One interface to Gmail, Calendar, Meet, Slack and other apps |
+| Integration | Composio (MCP) | One interface to Gmail, Calendar, Meet, Slack and hundreds of other apps |
 | LLM | AWS Bedrock; Gemini, Claude and OpenAI also supported | Understanding, planning, ranking, writing |
 | Data | PostgreSQL (Neon), Redis, Mem0 | Users, tasks, history and knowledge; queues and locks; personal facts |
 

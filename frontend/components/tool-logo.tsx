@@ -30,8 +30,8 @@ export const TOOL_LOGO_MAP: Record<string, string> = {
   teams: "/composio_logos/microsoft-teams.svg",
   microsoftteams: "/composio_logos/microsoft-teams.svg",
   intercom: "/composio_logos/intercom.svg",
-  twitter: "/composio_logos/twitter.svg",
-  spotify: "/composio_logos/spotify.svg",
+  twitter: "/composio_logos/x.svg",
+  spotify: "/composio_logos/spotify-icon.svg",
 
   // Developer & Engineering
   github: "/composio_logos/github.png",

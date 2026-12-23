@@ -8,11 +8,15 @@ from src.services.composio_service import composio_service
 from src.services.user_service import user_service
 from src.routers.auth import get_current_user_dep
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
  
  
 class AddMemoryRequest(BaseModel):
-    content: str
+    content: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+
+def _memory_unavailable(action: str) -> HTTPException:
+    return HTTPException(status_code=502, detail=f"Memory isn't responding, so {action}. Please try again.")
     
 router = APIRouter()
 
@@ -80,8 +84,8 @@ async def get_my_conversations(limit: int = 50, before_id: Optional[int] = None,
 @router.delete("/me/conversations")
 async def delete_my_conversations(user: dict = Depends(get_current_user_dep)):
     """Delete all saved chat messages and start a fresh conversation"""
+    await agent_manager.clear_session(user["sub"])  # first: waits for a reply that would still be saved
     count = await conversations.delete_all(user["sub"])
-    await agent_manager.clear_session(user["sub"])
     await audit.record(user["sub"], "history.delete")
     return {"status": "deleted", "count": count}
 
@@ -94,7 +98,10 @@ async def get_my_memories(user: dict = Depends(get_current_user_dep)):
     from src.services.memory_service import memory_service
     
     user_id = user.get("sub")
-    memories = await memory_service.get_all_memories(user_id)
+    try:
+        memories = await memory_service.get_all_memories(user_id)
+    except Exception:
+        raise _memory_unavailable("your memories couldn't be loaded")
     return {"memories": memories, "count": len(memories)}
  
  
@@ -108,7 +115,10 @@ async def search_my_memories(
     from src.services.memory_service import memory_service
     
     user_id = user.get("sub")
-    memories = await memory_service.search_memories(user_id, query, limit)
+    try:
+        memories = await memory_service.search_memories(user_id, query, limit, strict=True)
+    except Exception:
+        raise _memory_unavailable("the search didn't run")
     return {"query": query, "memories": memories}
  
  
@@ -126,6 +136,8 @@ async def add_memory(
         content=request.content,
         metadata={"type": "manual", "source": "dashboard"}
     )
+    if result is None:
+        raise _memory_unavailable("nothing was saved")
     return {"status": "stored", "result": result}
  
  
@@ -138,7 +150,10 @@ async def delete_memory(
     from src.services.memory_service import memory_service
     
     user_id = user.get("sub")
-    success = await memory_service.delete_memory(memory_id, user_id=user_id)
+    try:
+        success = await memory_service.delete_memory(memory_id, user_id=user_id)
+    except Exception:
+        raise _memory_unavailable("nothing was deleted")
     if not success:
         raise HTTPException(status_code=404, detail="Memory not found")
     await audit.record(user_id, "memory.delete", memory_id)
@@ -153,5 +168,7 @@ async def delete_all_memories(user: dict = Depends(get_current_user_dep)):
     user_id = user.get("sub")
     success = await memory_service.delete_all_memories(user_id)
     await audit.record(user_id, "memory.delete_all", outcome="success" if success else "failed")
-    return {"status": "deleted" if success else "failed"}
+    if not success:
+        raise _memory_unavailable("nothing was deleted")
+    return {"status": "deleted"}
  

@@ -1,5 +1,6 @@
 """WhatsApp number linking service - Phone OTP only"""
 import json
+import os
 import secrets
 import string
 from datetime import datetime, timezone
@@ -8,6 +9,10 @@ from sqlalchemy import select
 from src.services.redis_client import redis_client
 from src.database import async_session
 from src.models.db_models import User
+
+
+class LinkingError(Exception):
+    """The database couldn't be reached; the message is safe to show"""
 
 
 class WhatsAppLinkingService:
@@ -78,37 +83,36 @@ class WhatsAppLinkingService:
     
     async def verify_otp(self, auth0_user_id: str, phone_number: str, code: str) -> Dict:
         """Verify OTP and link phone to user"""
-        key = f"phone_otp:{auth0_user_id}:{phone_number}"
-        otp_data = await redis_client.get(key)
-        if not otp_data:  # maybe the user asked for it from WhatsApp instead
-            key = f"phone_otp:whatsapp:{phone_number}"
-            otp_data = await redis_client.get(key)
-        
-        if not otp_data:
+        # A code can come from the dashboard or from texting "otp"; either one is fine
+        waiting = {}
+        for key in (f"phone_otp:{auth0_user_id}:{phone_number}", f"phone_otp:whatsapp:{phone_number}"):
+            data = await redis_client.get(key)
+            if data:
+                waiting[key] = data
+        if not waiting:
             return {"success": False, "error": "OTP expired. Please request a new one."}
-        
-        # Check attempts
-        attempts = otp_data.get("attempts", 0)
-        if attempts >= 3:
-            await redis_client.delete(key)
+
+        usable = {k: d for k, d in waiting.items() if d.get("attempts", 0) < 3}
+        if not usable:
+            await redis_client.delete(*waiting)
             return {"success": False, "error": "Too many attempts. Please request a new OTP."}
-        
-        # Verify code
-        if otp_data.get("code") != code:
-            otp_data["attempts"] = attempts + 1
-            await redis_client.set(key, otp_data, ttl=self.OTP_EXPIRY_MINUTES * 60)
+
+        if not any(secrets.compare_digest(str(d.get("code")).encode(), str(code).strip().encode()) for d in usable.values()):
+            for key, data in usable.items():
+                left = await redis_client.client.ttl(key)  # a wrong guess must not extend the code
+                if left > 0:
+                    await redis_client.set(key, {**data, "attempts": data.get("attempts", 0) + 1}, ttl=left)
             return {"success": False, "error": "Incorrect OTP. Please try again."}
-        
-        # Check if phone already linked to another user
-        existing = await redis_client.get(f"whatsapp_user:{phone_number}")
-        if existing and existing.get("auth0_user_id") != auth0_user_id:
-            return {"success": False, "error": "This phone is already linked to another account."}
-        
+
+        refused = await self._cannot_link(auth0_user_id, phone_number)
+        if refused:
+            return {"success": False, "error": refused}
+
         # Create link
         await self._create_link(auth0_user_id, phone_number)
         
         # Cleanup
-        await redis_client.delete(key)
+        await redis_client.delete(*waiting)
         
         return {
             "success": True,
@@ -116,6 +120,16 @@ class WhatsAppLinkingService:
             "phone_number": phone_number
         }
     
+    async def _cannot_link(self, auth0_user_id: str, phone_number: str) -> Optional[str]:
+        """Why this account and number can't be linked, or None"""
+        owner = await self.get_auth0_user_for_phone(phone_number)
+        if owner and owner != auth0_user_id:
+            return "This phone is already linked to another account."
+        current = (await self.get_status(auth0_user_id)).get("phone_number")
+        if current and current != phone_number:
+            return "Your account already has a WhatsApp number. Unlink it first."
+        return None
+
     async def _create_link(self, auth0_user_id: str, phone_number: str):
         """Create bidirectional link between Auth0 user and WhatsApp number"""
         # Store in database
@@ -143,7 +157,8 @@ class WhatsAppLinkingService:
                 
                 await session.commit()
         except Exception as e:
-            print(f"Error saving link to DB: {e}")
+            print(f"ERROR: Could not save the WhatsApp link: {type(e).__name__}")
+            raise LinkingError("The link couldn't be saved. Please try again.") from e
         
         # Also store in Redis for fast lookup
         await redis_client.set(f"user_whatsapp:{auth0_user_id}", phone_number, ttl=None)
@@ -190,7 +205,9 @@ class WhatsAppLinkingService:
                     user.whatsapp_linked_at = None
                     await session.commit()
         except Exception as e:
-            print(f"Error unlinking from DB: {e}")
+            # The number would keep its access through the database, so don't claim success
+            print(f"ERROR: Could not unlink: {type(e).__name__}")
+            raise LinkingError("The number couldn't be unlinked. Please try again.") from e
         
         # Remove from Redis
         await redis_client.delete(f"user_whatsapp:{auth0_user_id}")
@@ -212,7 +229,7 @@ class WhatsAppLinkingService:
                 user = result.scalar_one_or_none()
                 if user and user.whatsapp_number:
                     phone = user.whatsapp_number
-                    linked_at = user.whatsapp_linked_at.isoformat() if user.whatsapp_linked_at else None
+                    linked_at = user.whatsapp_linked_at.isoformat() + "Z" if user.whatsapp_linked_at else None
         except Exception as e:
             print(f"Error getting status from DB: {e}")
         
@@ -225,11 +242,14 @@ class WhatsAppLinkingService:
         return {
             "linked": phone is not None,
             "phone_number": phone,
-            "linked_at": linked_at
+            "linked_at": linked_at,
+            "assistant_number": self.normalize_phone(os.getenv("WHATSAPP_DISPLAY_NUMBER", "")) or None,
         }
     
     async def get_auth0_user_for_phone(self, phone_number: str) -> Optional[str]:
-        """Get Auth0 user ID for a phone number - check DB first"""
+        """Get Auth0 user ID for a phone number - check DB first.
+        Raises if the database can't answer and Redis doesn't know the number either."""
+        failed = None
         # Check database first
         try:
             async with async_session() as session:
@@ -240,10 +260,13 @@ class WhatsAppLinkingService:
                 if user:
                     return user.id
         except Exception as e:
-            print(f"Error getting user from DB: {e}")
+            print(f"WARNING: Number lookup failed in the database: {type(e).__name__}")
+            failed = e
         
         # Fallback to Redis
         data = await redis_client.get(f"whatsapp_user:{phone_number}")
+        if not data and failed:
+            raise LinkingError("Couldn't check this number. Please try again.") from failed
         return data.get("auth0_user_id") if data else None
     
     async def is_phone_linked(self, phone_number: str) -> bool:
@@ -281,9 +304,9 @@ class WhatsAppLinkingService:
             return {"success": False, "error": "Invalid code data"}
         
         # Check if phone already linked to another user
-        existing = await self.get_auth0_user_for_phone(phone_number)
-        if existing and existing != auth0_user_id:
-            return {"success": False, "error": "This phone is already linked to another account."}
+        refused = await self._cannot_link(auth0_user_id, phone_number)
+        if refused:
+            return {"success": False, "error": refused}
         
         # Create link
         await self._create_link(auth0_user_id, phone_number)

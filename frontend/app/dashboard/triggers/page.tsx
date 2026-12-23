@@ -1,34 +1,36 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { api, TriggerChoice, TriggerException, TriggerItem, TriggerSettings } from "@/lib/api"
+import { appLabel } from "@/lib/apps"
+import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { useGuest } from "@/contexts/guest-context"
+import { EmptyState, ErrorState, Loading, Notice, PageHeader, Panel, RowList, Section, Segmented, Status, type Tone } from "@/components/dashboard/page"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { Textarea } from "@/components/ui/textarea"
-import { Badge } from "@/components/ui/badge"
+import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
-import { Separator } from "@/components/ui/separator"
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from "@/components/ui/dialog"
+import { Textarea } from "@/components/ui/textarea"
 import { toast } from "sonner"
-import { Bell, Loader2, Lock, Plus, RotateCcw, Trash2, Moon, Clock, Inbox } from "lucide-react"
+import { Bell, Inbox, Loader2, Plus, Trash2 } from "lucide-react"
 
-const CHOICES: TriggerChoice[] = ["ignore", "low", "medium", "high"]
-const CHOICE_STYLE: Record<string, string> = {
-  ignore: "bg-muted text-muted-foreground",
-  insignificant: "bg-muted text-muted-foreground",
-  low: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400",
-  medium: "bg-amber-500/10 text-amber-700 dark:text-amber-400",
-  high: "bg-red-500/10 text-red-700 dark:text-red-400",
+const CHOICES: { value: TriggerChoice; label: string }[] = [
+  { value: "ignore", label: "Ignore" }, { value: "low", label: "Low" }, { value: "medium", label: "Medium" }, { value: "high", label: "High" },
+]
+const PRIORITY: Record<string, { text: string; tone: Tone }> = {
+  high: { text: "High", tone: "strong" },
+  medium: { text: "Medium", tone: "attention" },
+  low: { text: "Low", tone: "info" },
+  insignificant: { text: "Ignored", tone: "neutral" },
 }
-
-const TOOLKIT_LABELS: Record<string, string> = {
-  gmail: "Gmail", googlecalendar: "Google Calendar", googledrive: "Google Drive", googlesheets: "Google Sheets",
-  googlemeet: "Google Meet", github: "GitHub", hubspot: "HubSpot", clickup: "ClickUp",
-}
-const label = (t: string) => TOOLKIT_LABELS[t] ?? t.charAt(0).toUpperCase() + t.slice(1)
+/** What each priority means for the person, in their terms. */
+const RULES = [
+  { name: "High", tone: "strong" as Tone, text: "Sent to you on WhatsApp right away" },
+  { name: "Medium", tone: "attention" as Tone, text: "Mentioned next time you chat" },
+  { name: "Low", tone: "info" as Tone, text: "Saved for the daily summary" },
+]
 
 type Question = { id: string; text: string }
 type SettingsResponse = {
@@ -45,42 +47,16 @@ type Activity = {
   window_open: boolean
 }
 
-async function errorText(res: Response) {
-  try {
-    const d = await res.json()
-    return typeof d.detail === "string" ? d.detail : JSON.stringify(d.detail)
-  } catch {
-    return `Request failed (${res.status})`
-  }
-}
-
-function ChoicePicker({ value, onChange }: { value?: string; onChange: (c: TriggerChoice) => void }) {
-  return (
-    <div className="flex gap-1 shrink-0">
-      {CHOICES.map((c) => (
-        <button
-          key={c}
-          type="button"
-          onClick={() => onChange(c)}
-          className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
-            value === c ? `${CHOICE_STYLE[c]} border-current` : "border-border text-muted-foreground hover:bg-muted"
-          }`}
-        >
-          {c}
-        </button>
-      ))}
-    </div>
-  )
-}
-
-export default function TriggersPage() {
+export default function AlertsPage() {
   const { isGuest, requireAuth } = useGuest()
   const [data, setData] = useState<SettingsResponse | null>(null)
   const [questions, setQuestions] = useState<Question[]>([])
+  const [defaults, setDefaults] = useState<Record<string, TriggerChoice>>({}) // starting importance for some apps
   const [activity, setActivity] = useState<Activity | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyToolkit, setBusyToolkit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   // survey dialog
   const [surveyOpen, setSurveyOpen] = useState(false)
@@ -90,6 +66,7 @@ export default function TriggersPage() {
 
   // editable copy of settings
   const [draft, setDraft] = useState<TriggerSettings | null>(null)
+  const [channels, setChannels] = useState<string | null>(null) // as typed; split when saving
 
   const load = useCallback(async () => {
     try {
@@ -97,10 +74,18 @@ export default function TriggersPage() {
       if (s.ok) {
         const d: SettingsResponse = await s.json()
         setData(d)
-        setDraft(d.settings)
+        setDraft((old) => old ?? d.settings) // keep what is being edited in other sections
+        setChannels((old) => old ?? d.settings.slack_channels.join(", "))
       }
-      if (q.ok) setQuestions((await q.json()).questions || [])
+      setFailed(!s.ok || !q.ok)
+      if (q.ok) {
+        const survey = await q.json()
+        setQuestions(survey.questions || [])
+        setDefaults(survey.toolkit_defaults || {})
+      }
       if (a.ok) setActivity(await a.json())
+    } catch {
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -120,7 +105,9 @@ export default function TriggersPage() {
   const openSurvey = (toolkit: string | null) => {
     if (!data) return
     setAnswers({ ...(data.settings.survey.answers || {}) })
-    setToolkitAnswers({ ...(data.settings.survey.toolkits || {}) })
+    const shown = [...data.connected_toolkits, ...Object.keys(data.settings.toolkits || {}), ...(toolkit ? [toolkit] : [])]
+    const preset = Object.fromEntries(shown.filter((t) => defaults[t]).map((t) => [t, defaults[t]]))
+    setToolkitAnswers({ ...preset, ...(data.settings.survey.toolkits || {}) })
     setSurveyFor(toolkit)
     setSurveyOpen(true)
   }
@@ -133,8 +120,10 @@ export default function TriggersPage() {
         toast.error(await errorText(res))
         return
       }
-      toast.success(`Triggers on for ${label(toolkit)}`)
+      toast.success(`${appLabel(toolkit)} alerts are on`)
       await load()
+    } catch {
+      toast.error(NETWORK_ERROR)
     } finally {
       setBusyToolkit(null)
     }
@@ -142,21 +131,26 @@ export default function TriggersPage() {
 
   const toggle = async (toolkit: string, on: boolean) => {
     if (isGuest) {
-      requireAuth(undefined, { title: "Sign in to use triggers", action: "turn on alerts for your connected apps" })
+      requireAuth(undefined, { title: "Sign in to use alerts", action: "turn on alerts for your integrations" })
       return
     }
     if (!data) return
     if (!on) {
       setBusyToolkit(toolkit)
-      const res = await api.disableTriggers(toolkit)
-      setBusyToolkit(null)
-      if (!res.ok) toast.error(await errorText(res))
-      else toast.success(`Triggers off for ${label(toolkit)}`)
-      await load()
+      try {
+        const res = await api.disableTriggers(toolkit)
+        if (!res.ok) toast.error(await errorText(res))
+        else toast.success(`${appLabel(toolkit)} alerts are off`)
+        await load()
+      } catch {
+        toast.error(NETWORK_ERROR)
+      } finally {
+        setBusyToolkit(null)
+      }
       return
     }
     // survey must be complete (general questions + this toolkit) before turning on
-    if (!surveyDone || !data.settings.survey.toolkits?.[toolkit]) {
+    if (!surveyDone || !(data.settings.survey.toolkits?.[toolkit] || defaults[toolkit])) {
       openSurvey(toolkit)
       return
     }
@@ -170,7 +164,7 @@ export default function TriggersPage() {
       return
     }
     if (surveyFor && !toolkitAnswers[surveyFor]) {
-      toast.error(`Tell us how important ${label(surveyFor)} is`)
+      toast.error(`Choose how important ${appLabel(surveyFor)} is`)
       return
     }
     setSaving(true)
@@ -186,6 +180,8 @@ export default function TriggersPage() {
         toast.success("Priorities saved")
         await load()
       }
+    } catch {
+      toast.error(NETWORK_ERROR)
     } finally {
       setSaving(false)
     }
@@ -200,7 +196,11 @@ export default function TriggersPage() {
         return
       }
       toast.success("Saved")
+      const { settings } = await res.json()
+      setDraft((old) => old && { ...old, ...Object.fromEntries(Object.keys(patch).map((k) => [k, settings[k]])) })
       await load()
+    } catch {
+      toast.error(NETWORK_ERROR)
     } finally {
       setSaving(false)
     }
@@ -209,296 +209,264 @@ export default function TriggersPage() {
   const setExc = (kind: "emails" | "phrases", list: TriggerException[]) =>
     draft && setDraft({ ...draft, exceptions: { ...draft.exceptions, [kind]: list } })
 
-  if (loading) {
+  const header = (
+    <PageHeader
+      title="Alerts"
+      description="Kai rates new activity in your integrations and decides what is worth interrupting you for."
+      actions={data && !isGuest && <Button variant="outline" size="sm" onClick={() => openSurvey(null)}>{surveyDone ? "Change priorities" : "Set priorities"}</Button>}
+    />
+  )
+  const rules = (
+    <dl className="bg-card grid divide-y rounded-xl border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      {RULES.map((rule) => (
+        <div key={rule.name} className="flex items-center gap-3 p-4 sm:block sm:p-5">
+          <dt><Status tone={rule.tone}>{rule.name}</Status></dt>
+          <dd className="text-sm sm:mt-2.5">{rule.text}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+
+  if (loading) return <Loading label="Loading alerts" />
+
+  if (isGuest) {
     return (
-      <div className="flex items-center justify-center py-24 text-muted-foreground">
-        <Loader2 className="size-5 animate-spin mr-2" /> Loading triggers…
+      <div className="max-w-4xl space-y-8">
+        {header}
+        {rules}
+        <EmptyState icon={Bell} title="Alerts work with your own integrations"
+          action={<Button size="sm" onClick={() => requireAuth(undefined, { title: "Sign in to use alerts", action: "turn on alerts for your integrations" })}>Sign in</Button>}>
+          Sign in and connect an integration to choose what reaches you on WhatsApp.
+        </EmptyState>
       </div>
     )
   }
 
-  if (isGuest || !data || !draft) {
+  if (!data || !draft) {
     return (
-      <div className="max-w-3xl mx-auto py-16 text-center space-y-3">
-        <Bell className="size-10 mx-auto text-muted-foreground" />
-        <h1 className="text-2xl font-bold">Triggers</h1>
-        <p className="text-muted-foreground">Sign in to get WhatsApp alerts from your connected apps.</p>
+      <div className="max-w-4xl space-y-8">
+        {header}
+        <ErrorState message="Your alert settings couldn’t be loaded." onRetry={() => { setLoading(true); load() }} />
       </div>
     )
   }
 
   const toolkits = Array.from(new Set([...data.connected_toolkits, ...Object.keys(data.settings.toolkits || {})])).sort()
+  const items = activity
+    ? [...activity.pending_medium, ...activity.pending_summary, ...activity.recent]
+      .filter((it, i, arr) => arr.findIndex((x) => x.id === it.id) === i)
+      .slice(0, 30)
+    : []
+  const numberField = (id: string, text: string, value: number, onChange: (n: number) => void) => (
+    <div className="flex-1 space-y-1.5">
+      <Label htmlFor={id}>{text}</Label>
+      <Input id={id} type="number" min={0} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </div>
+  )
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-16">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Bell className="size-6" /> Triggers
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            New activity in your apps is rated by priority. High → WhatsApp right away, medium → next time you chat,
-            low → daily summary.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Badge variant="outline" className="uppercase">{data.tier}</Badge>
-          <Button variant="outline" size="sm" onClick={() => openSurvey(null)}>
-            <RotateCcw className="size-4 mr-1.5" /> {surveyDone ? "Redo survey" : "Take survey"}
-          </Button>
-        </div>
-      </div>
+    <div className="max-w-4xl space-y-12">
+      {header}
+      {failed && <ErrorState message="Some of your alert settings couldn’t be refreshed." onRetry={load} />}
+      {activity && activity.held_messages > 0 && (
+        <Notice title={`${activity.held_messages} ${activity.held_messages === 1 ? "alert is" : "alerts are"} waiting`}>
+          Send Kai any message on WhatsApp to receive {activity.held_messages === 1 ? "it" : "them"}.
+        </Notice>
+      )}
+      {activity && !activity.held_messages && !activity.window_open && data.mode === "production" && (
+        <Notice title="WhatsApp alerts are paused">Send Kai any message on WhatsApp to start them again.</Notice>
+      )}
 
-      {/* Toolkits */}
-      <section className="space-y-3">
-        <h2 className="font-semibold">Apps</h2>
-        {toolkits.length === 0 && (
-          <p className="text-sm text-muted-foreground">Connect an app on the Integrations page first.</p>
+      {rules}
+
+      <Section title="Integrations" description="Turn alerts on for each connected integration.">
+        {toolkits.length === 0 ? (
+          <EmptyState icon={Bell} title="No integrations connected" action={<Button asChild size="sm"><Link href="/dashboard/integrations">Connect an integration</Link></Button>}>
+            Alerts start with a connected integration, such as Gmail.
+          </EmptyState>
+        ) : (
+          <RowList>
+            {toolkits.map((t) => {
+              const on = !!data.settings.toolkits?.[t]?.enabled
+              const importance = data.settings.survey.toolkits?.[t] || defaults[t]
+              return (
+                <li key={t} className="flex items-center justify-between gap-4 p-4">
+                  <div>
+                    <p className="font-semibold">{appLabel(t)}</p>
+                    <p className="text-muted-foreground text-sm">
+                      {on ? "Alerts are on" : "Alerts are off"}{importance && `, ${importance === "ignore" ? "ignored" : `${importance} importance`}`}
+                    </p>
+                  </div>
+                  {busyToolkit === t
+                    ? <Loader2 aria-label="Saving" className="size-4 animate-spin" />
+                    : <Switch aria-label={`${appLabel(t)} alerts`} checked={on} onCheckedChange={(v) => toggle(t, v)} />}
+                </li>
+              )
+            })}
+          </RowList>
         )}
-        <div className="grid sm:grid-cols-2 gap-3">
-          {toolkits.map((t) => {
-            const on = !!data.settings.toolkits?.[t]?.enabled
-            const imp = data.settings.survey.toolkits?.[t]
-            return (
-              <div key={t} className="flex items-center justify-between p-4 rounded-xl border bg-card">
-                <div>
-                  <p className="font-medium">{label(t)}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {on ? `${data.settings.toolkits[t].trigger_ids.length} trigger(s) on` : "off"}
-                    {imp && <> · importance <span className={`px-1.5 rounded ${CHOICE_STYLE[imp]}`}>{imp}</span></>}
-                  </p>
+      </Section>
+
+      <Section title="Exceptions" description="These always get the priority you choose, whatever the rating says.">
+        <Panel className="space-y-7">
+          {(["emails", "phrases"] as const).map((kind) => (
+            <fieldset key={kind} className="min-w-0 space-y-3">
+              <legend className="mb-3 text-sm font-semibold">{kind === "emails" ? "Senders" : "Phrases"}</legend>
+              {draft.exceptions[kind].map((e, i) => {
+                const update = (patch: Partial<TriggerException>) => {
+                  const list = [...draft.exceptions[kind]]
+                  list[i] = { ...e, ...patch }
+                  setExc(kind, list)
+                }
+                return (
+                  <div key={i} className="flex flex-wrap items-center gap-2">
+                    <Input className="min-w-48 flex-1" value={e.value} aria-label={kind === "emails" ? "Sender’s email or name" : "Phrase"}
+                      placeholder={kind === "emails" ? "boss@company.com" : "invoice overdue"} onChange={(ev) => update({ value: ev.target.value })} />
+                    <Segmented label="Priority" value={e.priority} options={CHOICES} onChange={(c) => update({ priority: c })} />
+                    <Button variant="ghost" size="icon-sm" aria-label={`Remove ${e.value || "this exception"}`}
+                      onClick={() => setExc(kind, draft.exceptions[kind].filter((_, j) => j !== i))}><Trash2 /></Button>
+                  </div>
+                )
+              })}
+              <Button variant="outline" size="sm" onClick={() => setExc(kind, [...draft.exceptions[kind], { value: "", priority: "high" }])}>
+                <Plus /> {kind === "emails" ? "Add sender" : "Add phrase"}
+              </Button>
+            </fieldset>
+          ))}
+          <div className="space-y-1.5">
+            <Label htmlFor="rules">Anything else Kai should know</Label>
+            <Textarea id="rules" value={draft.rules_text} maxLength={1000} placeholder="Anything about the Acme launch is high priority this month."
+              onChange={(e) => setDraft({ ...draft, rules_text: e.target.value })} />
+          </div>
+          <Button disabled={saving} onClick={() => save({ exceptions: draft.exceptions, rules_text: draft.rules_text })}>Save exceptions</Button>
+        </Panel>
+      </Section>
+
+      <Section title="Schedule">
+        <Panel className="space-y-7">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="summary-time">Daily summary at</Label>
+              <Input id="summary-time" type="time" value={draft.summary_time} onChange={(e) => setDraft({ ...draft, summary_time: e.target.value })} />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="timezone">Time zone</Label>
+              <Input id="timezone" value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
+            </div>
+          </div>
+          <fieldset className="space-y-3">
+            <legend className="text-sm font-semibold">Quiet hours</legend>
+            <p className="text-muted-foreground text-sm">Urgent alerts still come through.</p>
+            {draft.quiet_hours.map((w, i) => {
+              const update = (patch: Partial<typeof w>) => {
+                const q = [...draft.quiet_hours]
+                q[i] = { ...w, ...patch }
+                setDraft({ ...draft, quiet_hours: q })
+              }
+              return (
+                <div key={i} className="flex items-center gap-2">
+                  <Input type="time" aria-label="Quiet from" className="w-32 px-2" value={w.start} onChange={(e) => update({ start: e.target.value })} />
+                  <span className="text-muted-foreground text-sm">to</span>
+                  <Input type="time" aria-label="Quiet until" className="w-32 px-2" value={w.end} onChange={(e) => update({ end: e.target.value })} />
+                  <Button variant="ghost" size="icon-sm" aria-label="Remove these quiet hours"
+                    onClick={() => setDraft({ ...draft, quiet_hours: draft.quiet_hours.filter((_, j) => j !== i) })}><Trash2 /></Button>
                 </div>
-                {busyToolkit === t ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Switch checked={on} onCheckedChange={(v) => toggle(t, v)} />
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </section>
+              )
+            })}
+            <Button variant="outline" size="sm" onClick={() => setDraft({ ...draft, quiet_hours: [...draft.quiet_hours, { start: "22:00", end: "07:00" }] })}>
+              <Plus /> Add quiet hours
+            </Button>
+          </fieldset>
+          <Button disabled={saving} onClick={() => save({ summary_time: draft.summary_time, timezone: draft.timezone, quiet_hours: draft.quiet_hours })}>Save schedule</Button>
+        </Panel>
+      </Section>
 
-      <Separator />
-
-      {/* Exceptions + rules */}
-      <section className="space-y-4">
-        <div>
-          <h2 className="font-semibold">Exceptions</h2>
-          <p className="text-sm text-muted-foreground">Always use this priority, no matter what the rating says.</p>
-        </div>
-        {(["emails", "phrases"] as const).map((kind) => (
-          <div key={kind} className="space-y-2">
-            <p className="text-sm font-medium">{kind === "emails" ? "Senders (email or name)" : "Phrases"}</p>
-            {draft.exceptions[kind].map((e, i) => (
-              <div key={i} className="flex flex-wrap items-center gap-2">
-                <Input
-                  className="flex-1 min-w-48"
-                  value={e.value}
-                  placeholder={kind === "emails" ? "boss@company.com" : "invoice overdue"}
-                  onChange={(ev) => {
-                    const list = [...draft.exceptions[kind]]
-                    list[i] = { ...e, value: ev.target.value }
-                    setExc(kind, list)
-                  }}
-                />
-                <ChoicePicker
-                  value={e.priority}
-                  onChange={(c) => {
-                    const list = [...draft.exceptions[kind]]
-                    list[i] = { ...e, priority: c }
-                    setExc(kind, list)
-                  }}
-                />
-                <Button variant="ghost" size="icon" onClick={() => setExc(kind, draft.exceptions[kind].filter((_, j) => j !== i))}>
-                  <Trash2 className="size-4" />
-                </Button>
+      <Section title="Storage and timing"
+        description="How long items are kept, and how often new ones are rated. Your chosen senders and phrases skip the wait."
+        actions={!isPro && <Status>Pro plan only</Status>}>
+        <Panel>
+          <fieldset disabled={!isPro} className="min-w-0 space-y-7 disabled:opacity-60">
+            {(["item", "chat"] as const).map((k) => (
+              <div key={k} className="space-y-3">
+                <p className="text-sm font-semibold">{k === "item" ? "Email, issues and files" : "Chat messages"}</p>
+                <div className="flex items-end gap-4">
+                  {numberField(`${k}-count`, "Keep the newest", draft.storage[k].count, (n) => setDraft({ ...draft, storage: { ...draft.storage, [k]: { ...draft.storage[k], count: n } } }))}
+                  {numberField(`${k}-minutes`, "Or from the last (minutes)", draft.storage[k].minutes, (n) => setDraft({ ...draft, storage: { ...draft.storage, [k]: { ...draft.storage[k], minutes: n } } }))}
+                </div>
               </div>
             ))}
-            <Button variant="outline" size="sm" onClick={() => setExc(kind, [...draft.exceptions[kind], { value: "", priority: "high" }])}>
-              <Plus className="size-4 mr-1" /> Add {kind === "emails" ? "sender" : "phrase"}
-            </Button>
-          </div>
-        ))}
-        <div className="space-y-2">
-          <p className="text-sm font-medium">Anything else the rater should know</p>
-          <Textarea
-            value={draft.rules_text}
-            maxLength={1000}
-            placeholder="e.g. Anything about the Acme launch is high priority this month."
-            onChange={(e) => setDraft({ ...draft, rules_text: e.target.value })}
-          />
-        </div>
-        <Button disabled={saving} onClick={() => save({ exceptions: draft.exceptions, rules_text: draft.rules_text })}>
-          {saving && <Loader2 className="size-4 animate-spin mr-1.5" />} Save exceptions
-        </Button>
-      </section>
-
-      <Separator />
-
-      {/* Schedule */}
-      <section className="space-y-4">
-        <h2 className="font-semibold flex items-center gap-2"><Clock className="size-4" /> Daily summary & quiet hours</h2>
-        <div className="flex flex-wrap gap-4">
-          <label className="text-sm space-y-1">
-            <span className="block font-medium">Summary time</span>
-            <Input type="time" value={draft.summary_time} onChange={(e) => setDraft({ ...draft, summary_time: e.target.value })} />
-          </label>
-          <label className="text-sm space-y-1">
-            <span className="block font-medium">Time zone</span>
-            <Input value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} />
-          </label>
-        </div>
-        <div className="space-y-2">
-          <p className="text-sm font-medium flex items-center gap-1.5"><Moon className="size-4" /> Do not message me (urgent alerts still come through)</p>
-          {draft.quiet_hours.map((w, i) => (
-            <div key={i} className="flex items-center gap-2">
-              <Input type="time" className="w-36" value={w.start} onChange={(e) => {
-                const q = [...draft.quiet_hours]; q[i] = { ...w, start: e.target.value }; setDraft({ ...draft, quiet_hours: q })
-              }} />
-              <span className="text-sm text-muted-foreground">to</span>
-              <Input type="time" className="w-36" value={w.end} onChange={(e) => {
-                const q = [...draft.quiet_hours]; q[i] = { ...w, end: e.target.value }; setDraft({ ...draft, quiet_hours: q })
-              }} />
-              <Button variant="ghost" size="icon" onClick={() => setDraft({ ...draft, quiet_hours: draft.quiet_hours.filter((_, j) => j !== i) })}>
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          ))}
-          <Button variant="outline" size="sm" onClick={() => setDraft({ ...draft, quiet_hours: [...draft.quiet_hours, { start: "22:00", end: "07:00" }] })}>
-            <Plus className="size-4 mr-1" /> Add quiet period
-          </Button>
-        </div>
-        <Button disabled={saving} onClick={() => save({ summary_time: draft.summary_time, timezone: draft.timezone, quiet_hours: draft.quiet_hours })}>
-          Save schedule
-        </Button>
-      </section>
-
-      <Separator />
-
-      {/* Pro */}
-      <section className="space-y-4">
-        <h2 className="font-semibold flex items-center gap-2">
-          Storage & batching {!isPro && <Badge variant="outline" className="gap-1"><Lock className="size-3" /> Pro</Badge>}
-        </h2>
-        <p className="text-sm text-muted-foreground">
-          Items are kept while they are among the newest N or newer than T minutes, whichever keeps more.
-          New items from all apps are ranked together at this interval; VIP senders and phrases skip the wait.
-        </p>
-        <fieldset disabled={!isPro} className="grid sm:grid-cols-2 gap-4 disabled:opacity-60">
-          {(["item", "chat"] as const).map((k) => (
-            <div key={k} className="space-y-2 p-4 rounded-xl border">
-              <p className="text-sm font-medium">{k === "item" ? "Email, issues, files…" : "Chat messages"}</p>
-              <div className="flex gap-2">
-                <label className="text-xs flex-1">Keep newest
-                  <Input type="number" value={draft.storage[k].count} onChange={(e) =>
-                    setDraft({ ...draft, storage: { ...draft.storage, [k]: { ...draft.storage[k], count: Number(e.target.value) } } })} />
-                </label>
-                <label className="text-xs flex-1">or last (min)
-                  <Input type="number" value={draft.storage[k].minutes} onChange={(e) =>
-                    setDraft({ ...draft, storage: { ...draft.storage, [k]: { ...draft.storage[k], minutes: Number(e.target.value) } } })} />
-                </label>
+            <div className="space-y-3">
+              <p className="text-sm font-semibold">Rate new items after</p>
+              <div className="flex items-end gap-4">
+                {numberField("batch-size", "This many messages", draft.batch.size, (n) => setDraft({ ...draft, batch: { ...draft.batch, size: n } }))}
+                {numberField("batch-minutes", "Or this many minutes", draft.batch.minutes, (n) => setDraft({ ...draft, batch: { ...draft.batch, minutes: n } }))}
               </div>
             </div>
-          ))}
-          <div className="space-y-2 p-4 rounded-xl border">
-            <p className="text-sm font-medium">Ranking batch</p>
-            <div className="flex gap-2">
-              <label className="text-xs flex-1">Messages
-                <Input type="number" value={draft.batch.size} onChange={(e) => setDraft({ ...draft, batch: { ...draft.batch, size: Number(e.target.value) } })} />
-              </label>
-              <label className="text-xs flex-1">or minutes
-                <Input type="number" value={draft.batch.minutes} onChange={(e) => setDraft({ ...draft, batch: { ...draft.batch, minutes: Number(e.target.value) } })} />
-              </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="slack-channels">Extra Slack channels</Label>
+              <Input id="slack-channels" placeholder="C0123ABC, C0456DEF" value={channels ?? ""}
+                onChange={(e) => setChannels(e.target.value)} />
+              <p className="text-muted-foreground text-sm">Direct messages and mentions are always included.</p>
             </div>
-          </div>
-          <div className="space-y-2 p-4 rounded-xl border">
-            <p className="text-sm font-medium">Extra Slack channels (besides DMs & @mentions)</p>
-            <Input
-              placeholder="C0123ABC, C0456DEF"
-              value={draft.slack_channels.join(", ")}
-              onChange={(e) => setDraft({ ...draft, slack_channels: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) })}
-            />
-          </div>
-        </fieldset>
-        {isPro && (
-          <Button disabled={saving} onClick={() => save({ storage: draft.storage, batch: draft.batch, slack_channels: draft.slack_channels })}>
-            Save storage & batching
-          </Button>
-        )}
-      </section>
-
-      <Separator />
-
-      {/* Activity */}
-      <section className="space-y-3">
-        <h2 className="font-semibold flex items-center gap-2"><Inbox className="size-4" /> Activity</h2>
-        {activity && (
-          <>
-            <div className="flex flex-wrap gap-2 text-xs">
-              <Badge variant="outline">{activity.pending_medium.length} for next chat</Badge>
-              <Badge variant="outline">{activity.pending_summary.length} for daily summary</Badge>
-              {activity.held_messages > 0 && (
-                <Badge variant="outline" className="text-amber-600">
-                  {activity.held_messages} message(s) waiting: send any WhatsApp message to receive them
-                </Badge>
-              )}
-              {!activity.window_open && data.mode === "production" && (
-                <Badge variant="outline" className="text-amber-600">WhatsApp alerts paused: message the agent to resume</Badge>
-              )}
-            </div>
-            {[...activity.pending_medium, ...activity.pending_summary].length === 0 && activity.recent.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Nothing yet.</p>
-            ) : (
-              <ul className="divide-y rounded-xl border">
-                {[...activity.pending_medium, ...activity.pending_summary, ...activity.recent]
-                  .filter((it, i, arr) => arr.findIndex((x) => x.id === it.id) === i)
-                  .slice(0, 30)
-                  .map((it) => (
-                    <li key={it.id} className="p-3 text-sm flex items-start gap-3">
-                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${CHOICE_STYLE[it.priority || "insignificant"]}`}>
-                        {it.priority || "stored"}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate"><span className="font-medium">{label(it.toolkit)}</span> · {it.title}</p>
-                        <p className="text-xs text-muted-foreground truncate">{it.actor} {it.text && `— ${it.text}`}</p>
-                      </div>
-                    </li>
-                  ))}
-              </ul>
+            {isPro && (
+              <Button disabled={saving} onClick={() => save({ storage: draft.storage, batch: draft.batch, slack_channels: (channels ?? "").split(",").map((s) => s.trim()).filter(Boolean) })}>Save storage and timing</Button>
             )}
-          </>
-        )}
-      </section>
+          </fieldset>
+        </Panel>
+      </Section>
 
-      {/* Survey */}
+      <Section title="Recent items"
+        description={activity ? `${activity.pending_medium.length} waiting for your next chat, ${activity.pending_summary.length} for the daily summary.` : undefined}>
+        {!activity ? (
+          <ErrorState message="Recent items couldn’t be loaded." onRetry={load} />
+        ) : items.length === 0 ? (
+          <EmptyState icon={Inbox} title="Nothing yet">New activity from your integrations appears here once alerts are on.</EmptyState>
+        ) : (
+          <RowList>
+            {items.map((it) => {
+              const p = it.priority ? PRIORITY[it.priority] : { text: "Not rated", tone: "neutral" as Tone }
+              return (
+                <li key={it.id} className="flex items-start gap-4 p-4 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium break-words">{it.title}</p>
+                    <p className="text-muted-foreground truncate">{appLabel(it.toolkit)}{it.actor && `, from ${it.actor}`}</p>
+                    {it.text && <p className="text-muted-foreground mt-1 line-clamp-2 break-words">{it.text}</p>}
+                  </div>
+                  <Status tone={p.tone}>{p.text}</Status>
+                </li>
+              )
+            })}
+          </RowList>
+        )}
+      </Section>
+
       <Dialog open={surveyOpen} onOpenChange={setSurveyOpen}>
-        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>How important is this to you?</DialogTitle>
             <DialogDescription>
-              Your answers decide what interrupts you. {surveyFor ? `Triggers for ${surveyFor} turn on when you finish.` : ""}
+              Your answers decide what interrupts you.{surveyFor && ` ${appLabel(surveyFor)} alerts turn on when you finish.`}
             </DialogDescription>
           </DialogHeader>
-          <ol className="space-y-4">
-            {questions.map((q, i) => (
-              <li key={q.id} className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
-                <span className="text-sm">{i + 1}. {q.text}</span>
-                <ChoicePicker value={answers[q.id]} onChange={(c) => setAnswers({ ...answers, [q.id]: c })} />
+          <ol className="divide-y">
+            {questions.map((q) => (
+              <li key={q.id} className="flex flex-col justify-between gap-2.5 py-3.5 text-sm sm:flex-row sm:items-center sm:gap-6">
+                <span>{q.text}</span>
+                <Segmented className="shrink-0 self-start sm:self-auto" label={q.text} value={answers[q.id]} options={CHOICES} onChange={(c) => setAnswers({ ...answers, [q.id]: c })} />
               </li>
             ))}
             {Array.from(new Set([...(surveyFor ? [surveyFor] : []), ...toolkits])).map((t) => (
-              <li key={`tk-${t}`} className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
-                <span className="text-sm">Overall, how important is <b>{label(t)}</b>?</span>
-                <ChoicePicker value={toolkitAnswers[t]} onChange={(c) => setToolkitAnswers({ ...toolkitAnswers, [t]: c })} />
+              <li key={`tk-${t}`} className="flex flex-col justify-between gap-2.5 py-3.5 text-sm sm:flex-row sm:items-center sm:gap-6">
+                <span>Overall, how important is {appLabel(t)}?</span>
+                <Segmented className="shrink-0 self-start sm:self-auto" label={`${appLabel(t)} importance`} value={toolkitAnswers[t]} options={CHOICES}
+                  onChange={(c) => setToolkitAnswers({ ...toolkitAnswers, [t]: c })} />
               </li>
             ))}
           </ol>
           <DialogFooter>
             <Button variant="outline" onClick={() => setSurveyOpen(false)}>Cancel</Button>
             <Button disabled={saving} onClick={submitSurvey}>
-              {saving && <Loader2 className="size-4 animate-spin mr-1.5" />}
-              {surveyFor ? `Save & turn on ${label(surveyFor)}` : "Save"}
+              {saving && <Loader2 className="animate-spin" />} {surveyFor ? `Save and turn on ${appLabel(surveyFor)}` : "Save priorities"}
             </Button>
           </DialogFooter>
         </DialogContent>

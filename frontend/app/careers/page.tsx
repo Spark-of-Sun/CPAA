@@ -1,96 +1,36 @@
-import Link from 'next/link';
-import { MarketingNavbar } from '@/components/marketing-navbar';
-import { MarketingFooter } from '@/components/marketing-footer';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { MapPin, Clock, ArrowRight } from 'lucide-react';
+import type { Metadata } from "next"
+import { SitePage, SplitSection } from "@/components/site/site-page"
+import { Button } from "@/components/ui/button"
+import { mailto } from "@/lib/contact"
+
+export const metadata: Metadata = { title: "Careers" }
+
+const ROLES = [
+  { title: "Founding Full-Stack AI Engineer", where: "Bengaluru, India, hybrid or remote", text: "Build agent workflows with Next.js, FastAPI and Composio." },
+  { title: "Agent Reasoning and Prompt Architect", where: "Remote or hybrid", text: "Improve conversation memory, task extraction and how clashes are resolved." },
+  { title: "Cloud Infrastructure and Security Engineer", where: "Remote", text: "Keep the service reliable, improve monitoring, and strengthen rate limits." },
+  { title: "Developer Relations and Solutions Architect", where: "Hybrid or remote", text: "Onboard pilot teams, write developer docs, and create open-source Composio connectors." },
+]
 
 export default function CareersPage() {
-  const roles = [
-    {
-      title: "Founding Full-Stack AI Engineer",
-      dept: "Engineering",
-      location: "Bengaluru, India / Hybrid / Remote",
-      type: "Full-Time",
-      desc: "Architect scalable agent workflows using Next.js 16, FastAPI, and Composio tool abstractions."
-    },
-    {
-      title: "Agent Reasoning & LLM Prompt Architect",
-      dept: "AI Research",
-      location: "Remote / Hybrid",
-      type: "Full-Time",
-      desc: "Optimize multi-turn sliding window memory, task extraction accuracy, and conflict resolution heuristics."
-    },
-    {
-      title: "Cloud Infrastructure & Security Engineer",
-      dept: "DevOps & Trust",
-      location: "Remote",
-      type: "Full-Time",
-      desc: "Keep the service reliable, improve monitoring, and harden API rate limits."
-    },
-    {
-      title: "Developer Relations & Solutions Architect",
-      dept: "Product",
-      location: "Hybrid / Remote",
-      type: "Full-Time",
-      desc: "Onboard enterprise pilot teams, build developer docs, and create open-source Composio connectors."
-    }
-  ];
-
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground bg-grid-pattern relative">
-      <MarketingNavbar />
-
-      <main className="flex-1 py-16 md:py-24 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-16">
-        <div className="text-center max-w-3xl mx-auto space-y-4">
-          <Badge variant="outline" className="px-3 py-1 border-emerald-500/30 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
-            We Are Hiring
-          </Badge>
-          <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight">
-            Build the Next Era of Personal Productivity
-          </h1>
-          <p className="text-base sm:text-lg text-muted-foreground leading-relaxed">
-            Join engineers, researchers, and builders dedicated to reclaiming billions of wasted knowledge-worker hours worldwide.
-          </p>
-        </div>
-
-        {/* Roles List */}
-        <div className="space-y-4">
-          <h2 className="text-xl font-bold tracking-tight">Open Opportunities</h2>
-
-          <div className="grid gap-4">
-            {roles.map((role) => (
-              <div key={role.title} className="glass-card rounded-2xl p-6 border border-border flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="font-bold text-base text-foreground">{role.title}</h3>
-                    <Badge variant="secondary" className="text-[10px]">{role.dept}</Badge>
-                  </div>
-                  <p className="text-xs text-muted-foreground leading-relaxed max-w-xl">
-                    {role.desc}
-                  </p>
-                  <div className="flex items-center gap-4 text-[11px] text-muted-foreground pt-1">
-                    <span className="flex items-center gap-1">
-                      <MapPin className="size-3" /> {role.location}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      <Clock className="size-3" /> {role.type}
-                    </span>
-                  </div>
-                </div>
-
-                <Button asChild size="sm" className="bg-primary text-primary-foreground shrink-0">
-                  <Link href="/contact">
-                    Apply Now <ArrowRight className="size-3.5 ml-1" />
-                  </Link>
-                </Button>
+    <SitePage title="Careers" lead="Help us build an assistant people can trust with their inbox.">
+      <SplitSection title="Open roles" lead="All roles are full-time.">
+        <ul className="divide-y [&>*:first-child]:pt-0">
+          {ROLES.map((r) => (
+            <li key={r.title} className="flex flex-col gap-4 py-6 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-lg font-semibold">{r.title}</p>
+                <p className="mt-0.5">{r.where}</p>
+                <p className="text-muted-foreground mt-1.5 max-w-prose leading-relaxed">{r.text}</p>
               </div>
-            ))}
-          </div>
-        </div>
-      </main>
-
-      <MarketingFooter />
-    </div>
-  );
+              <Button asChild variant="outline" className="self-start sm:self-auto">
+                <a href={mailto(`Application: ${r.title}`, "Hi,\n\nI’d like to apply for this role.\n\n")} aria-label={`Apply by email for ${r.title}`}>Apply by email</a>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      </SplitSection>
+    </SitePage>
+  )
 }

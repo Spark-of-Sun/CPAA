@@ -22,6 +22,8 @@ interface GuestContextType {
     options?: { title?: string; description?: string; action?: string }
   ) => boolean
   loginUrl: string
+  /** The sidebar and header show the WhatsApp link too; call this after changing it. */
+  refreshLinking: () => void
 }
 
 const GuestContext = createContext<GuestContextType | undefined>(undefined)
@@ -36,9 +38,11 @@ export const GUEST_USER: User = {
 export function GuestProvider({
   children,
   initialUser = null,
+  refreshLinking = () => {},
 }: {
   children: React.ReactNode
   initialUser?: User | null
+  refreshLinking?: () => void
 }) {
   const [user, setUser] = useState<User | null>(initialUser)
   const [modalState, setModalState] = useState<AuthModalState>({
@@ -92,6 +96,7 @@ export function GuestProvider({
         closeAuthModal,
         requireAuth,
         loginUrl,
+        refreshLinking,
       }}
     >
       {children}

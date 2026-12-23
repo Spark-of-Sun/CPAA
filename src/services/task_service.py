@@ -12,6 +12,7 @@ from strands import tool
 from src.database import async_session
 from src.models.db_models import ActionItem
 from src.services import audit, conversations, knowledge
+from src.services.triggers import store
 from src.services.triggers.log import tlog
 
 DEFAULT_TZ = "Asia/Kolkata"
@@ -20,6 +21,7 @@ STATUSES = ("open", "done", "dismissed")
 WHEN = ("all", "overdue", "today", "tomorrow", "week", "no_date")
 REMIND_BEFORE = timedelta(hours=1)
 DAY_REMINDER_HOUR = 9       # tasks due on a day without a time: remind at 09:00
+EVENING_REMINDER_HOUR = 18  # or at 18:00 when 09:00 has already passed
 SCHEDULER_TICK = 60
 MAX_LATE = timedelta(hours=24)  # after downtime, skip reminders older than this
 
@@ -71,7 +73,10 @@ def _default_reminder(due: Optional[datetime], has_time: bool, tz: ZoneInfo) -> 
         if at <= now:
             at = due
     else:
-        at = _utc(datetime.combine(_local(due, tz).date(), time(DAY_REMINDER_HOUR)), tz)
+        day = _local(due, tz).date()
+        at = _utc(datetime.combine(day, time(DAY_REMINDER_HOUR)), tz)
+        if at <= now:  # added later on the day itself
+            at = _utc(datetime.combine(day, time(EVENING_REMINDER_HOUR)), tz)
     return at if at > now else None
 
 
@@ -92,11 +97,12 @@ def _iso(dt: Optional[datetime]) -> Optional[str]:
     return dt.isoformat(timespec="seconds") + "Z" if dt else None
 
 
-def to_dict(r: ActionItem) -> Dict:
+def to_dict(r: ActionItem, tz: Optional[ZoneInfo] = None) -> Dict:
     return {
         "id": r.id, "title": r.title, "details": r.details, "assignee": r.assignee,
         "priority": r.priority, "status": r.status,
         "due_at": _iso(r.due_at), "due_has_time": bool(r.due_has_time), "remind_at": _iso(r.remind_at),
+        "due_day": _local(r.due_at, tz).date().isoformat() if r.due_at and tz else None,  # the calendar day in the user's timezone
         "source": r.source, "source_url": r.source_url,
         "created_at": _iso(r.created_at), "completed_at": _iso(r.completed_at),
     }
@@ -124,6 +130,8 @@ async def create(user_id: str, title: str, *, due: Optional[str] = None, remind_
     if remind and not remind_has_time:
         remind = _utc(datetime.combine(_local(remind, tz).date(), time(DAY_REMINDER_HOUR)), tz)
     now = datetime.utcnow()
+    if remind and remind < now - timedelta(minutes=5):
+        raise TaskError("That reminder time has already passed")
     row = ActionItem(
         id=uuid.uuid4().hex[:12], user_id=user_id, title=title, details=(details or None) and details[:4000],
         assignee=(assignee or None) and assignee[:120], priority=_choice(priority, PRIORITIES, "priority"),
@@ -135,7 +143,7 @@ async def create(user_id: str, title: str, *, due: Optional[str] = None, remind_
             await s.commit()
         except IntegrityError:
             return None
-    return to_dict(row)
+    return to_dict(row, tz)
 
 
 async def list_tasks(user_id: str, status: str = "open", when: str = "all", limit: int = 200) -> List[Dict]:
@@ -144,8 +152,8 @@ async def list_tasks(user_id: str, status: str = "open", when: str = "all", limi
     q = select(ActionItem).where(ActionItem.user_id == user_id)
     if status != "all":
         q = q.where(ActionItem.status == status)
+    tz = await user_tz(user_id)
     if when != "all":
-        tz = await user_tz(user_id)
         today = datetime.now(tz).date()
         start, tomorrow = _day_start(today, tz), _day_start(today + timedelta(days=1), tz)
         due = ActionItem.due_at
@@ -162,7 +170,7 @@ async def list_tasks(user_id: str, status: str = "open", when: str = "all", limi
     rank = case((ActionItem.priority == "high", 0), (ActionItem.priority == "medium", 1), else_=2)
     q = q.order_by(ActionItem.due_at.asc().nulls_last(), rank, ActionItem.created_at.desc()).limit(limit)
     async with async_session() as s:
-        return [to_dict(r) for r in (await s.execute(q)).scalars().all()]
+        return [to_dict(r, tz) for r in (await s.execute(q)).scalars().all()]
 
 
 async def update_task(user_id: str, task_id: str, changes: Dict[str, Any]) -> Optional[Dict]:
@@ -191,13 +199,16 @@ async def update_task(user_id: str, task_id: str, changes: Dict[str, Any]) -> Op
             at, has_time = parse_when(changes["remind_at"], tz)
             if at and not has_time:
                 at = _utc(datetime.combine(_local(at, tz).date(), time(DAY_REMINDER_HOUR)), tz)
-            row.remind_at, row.reminded_at = at, None
+            if at != row.remind_at:
+                if at and at < datetime.utcnow() - timedelta(minutes=5):
+                    raise TaskError("That reminder time has already passed")
+                row.remind_at, row.reminded_at = at, None
         if "status" in changes:
             row.status = _choice(changes["status"], STATUSES, "status")
             row.completed_at = datetime.utcnow() if row.status == "done" else None
         row.updated_at = datetime.utcnow()
         await s.commit()
-        return to_dict(row)
+        return to_dict(row, tz)
 
 
 async def delete_task(user_id: str, task_id: str) -> bool:
@@ -273,7 +284,7 @@ def make_task_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
     @tool
     def add_task(title: str, due: str = "", remind_at: str = "", priority: str = "medium",
                  details: str = "", assignee: str = "") -> str:
-        """Save a to-do or reminder. A reminder is sent 1 hour before the due time, or at 9 AM if only a date is given.
+        """Save a to-do or reminder. A reminder is sent 1 hour before the due time, or at 9 AM (6 PM if it is already later) if only a date is given.
 
         Args:
             title: What to do.
@@ -391,10 +402,16 @@ class TaskScheduler:
         t = to_dict(row)
         when = due_label(t, await user_tz(row.user_id))
         try:
-            status = await trigger_service.send(row.user_id, f"⏰ *Reminder:* {row.title}" + (f"\nDue {when}" if when else ""))
+            text = f"⏰ *Reminder:* {row.title}" + (f"\nDue {when}" if when else "")
+            status = await trigger_service.send(row.user_id, text)
+            if status == "no phone":
+                await store.hold(row.user_id, text)  # delivered once they link a number
             tlog.info(f"task reminder {row.id}: {status}")
         except Exception as e:
-            tlog.warning(f"task reminder {row.id} failed: {type(e).__name__} {str(e)[:120]}")
+            tlog.warning(f"task reminder {row.id} failed, trying again: {type(e).__name__} {str(e)[:120]}")
+            async with async_session() as s:
+                await s.execute(update(ActionItem).where(ActionItem.id == row.id).values(reminded_at=None))
+                await s.commit()
 
 
 task_scheduler = TaskScheduler()

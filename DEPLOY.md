@@ -12,7 +12,7 @@ Replace `cpaa.example.com` with your domain throughout. This project's own is `c
 |---|---|---|
 | Neon | Database | Connection string |
 | Auth0 | Login | Domain, client ID, client secret |
-| Composio | Apps and alerts | API key, one auth config ID per app |
+| Composio | Apps and alerts | API key. Auth config IDs are optional |
 | Meta for Developers | WhatsApp | Access token, phone number ID, **app secret** |
 | Bedrock or Gemini | AI model | AWS access or a Gemini API key |
 | Mem0 | Remembering personal facts (optional) | API key |
@@ -80,6 +80,7 @@ AUTH0_REDIRECT_URI=https://cpaa.example.com/api/auth/callback
 WHATSAPP_VERIFY_TOKEN=
 WHATSAPP_ACCESS_TOKEN=
 WHATSAPP_PHONE_NUMBER_ID=
+WHATSAPP_DISPLAY_NUMBER=
 WHATSAPP_APP_SECRET=
 
 COMPOSIO_API_KEY=
@@ -116,7 +117,7 @@ setenv DATABASE_URL
 | `WHATSAPP_VERIFY_TOKEN` | Any random text; the same value goes into the Meta console |
 | `WHATSAPP_APP_SECRET` | Meta console, App settings, Basic. Without it, incoming messages are rejected. |
 | `COMPOSIO_WEBHOOK_SECRET` | From step 7. Without it, alerts are rejected. |
-| `COMPOSIO_AUTH_<APP>` | The auth config ID from Composio. Add one line per extra app. An empty value shows the app as "coming soon". |
+| `COMPOSIO_AUTH_<APP>` | Optional. Leave it empty and sign-in is set up automatically when a user first connects the app. Fill in an auth config ID to use your own sign-in setup. Apps for which Composio has no ready sign-in need one: create it in the Composio dashboard and they become available. |
 
 **AI model**
 
@@ -209,7 +210,7 @@ There is one alert address per Composio project. Registering a new one replaces 
 3. Send `hi` on WhatsApp. An unlinked number gets no answer; that is intended.
 4. **Integrations**: connect Gmail and Calendar.
 5. Ask for your latest email. Then send an email to yourself: it must ask for confirmation first.
-6. **Triggers**: answer the questions and turn on Gmail. A test email appears under recent items, and an urgent one alerts you after the next ranking.
+6. **Alerts**: answer the questions and turn on Gmail. A test email appears under recent items, and an urgent one alerts you after the next ranking.
 7. Say "remind me to stretch in 5 minutes".
 
 ## 9. Updating
@@ -228,7 +229,7 @@ docker compose up -d
 ```bash
 docker compose ps
 docker compose logs -f --tail=50 backend
-docker compose logs --tail=500 backend | grep -E "❌|⚠️"
+docker compose logs --tail=500 backend | grep -E "ERROR|WARNING"
 docker compose exec backend tail -f logs/triggers.log
 docker stats --no-stream; free -h; df -h /
 ```
@@ -266,6 +267,7 @@ ssh -L 3001:localhost:3001 -L 5601:localhost:5601 <user>@<server>
 | No reply, log says "unverified number" | The number isn't linked. Send `otp`, or link it on the dashboard |
 | No alerts, `triggers.log` says "rejected webhook" | `COMPOSIO_WEBHOOK_SECRET` is wrong. Repeat the Composio part of step 7 |
 | "Triggers disabled" | `TRIGGER_ENCRYPTION_KEY` or `COMPOSIO_API_KEY` is missing |
+| An app shows "Request" instead of "Connect" | It isn't one of the 500 most used, or Composio has no ready sign-in for it. List requests with `docker compose run --rm backend python -m src.services.integration_requests list`, and open one to everyone with `set <id> added`. If it has no ready sign-in, create an auth config in the Composio dashboard instead |
 | `relation "action_items" does not exist` | Run `alembic upgrade head` |
 | `Could not parse SQLAlchemy URL` | Empty or duplicate `DATABASE_URL`; the last line wins |
 | Bedrock access denied | Model not enabled in that region, or the IAM permission is missing |

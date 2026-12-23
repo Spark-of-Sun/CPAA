@@ -21,7 +21,7 @@ class RedisClient:
             decode_responses=True
         )
         await self.client.ping()
-        print("✅ Redis connected")
+        print("Redis connected")
 
     async def _ensure_connected(self):
         if self.client is None:
@@ -65,10 +65,10 @@ class RedisClient:
             lock = self.client.lock(f"lock:{name}", timeout=60, blocking_timeout=wait)
             if not await lock.acquire():
                 lock = None
-                print(f"⚠️ Lock {name.split(':')[0]} not free after {wait}s; continuing")
+                print(f"WARNING: Lock {name.split(':')[0]} not free after {wait}s; continuing")
         except Exception as e:
             lock = None
-            print(f"⚠️ Shared lock skipped: {type(e).__name__}")
+            print(f"WARNING: Shared lock skipped: {type(e).__name__}")
 
         async def renew():
             while True:
@@ -90,11 +90,11 @@ class RedisClient:
                 except Exception:
                     pass
 
-    async def delete(self, key: str) -> bool:
+    async def delete(self, *keys: str) -> bool:
         await self._ensure_connected()
         if not self.client:
             return False
-        return await self.client.delete(key) > 0
+        return await self.client.delete(*keys) > 0
     
     async def exists(self, key: str) -> bool:
         await self._ensure_connected()

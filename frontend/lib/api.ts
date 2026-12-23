@@ -27,6 +27,12 @@ export const api = {
 
   // Tools
   getAvailableTools: () => fetchAPI('/tools/available'),
+  getCatalog: () => fetchAPI('/tools/catalog?access=open&limit=1000'),
+  searchRequestable: (q: string, category: string, offset = 0) =>
+    fetchAPI(`/tools/catalog?${new URLSearchParams({ access: 'request', q, category, offset: String(offset), limit: '24' })}`),
+  getAppRequests: () => fetchAPI('/tools/requests'),
+  requestApp: (body: AppRequestInput) => fetchAPI('/tools/requests', { method: 'POST', body: JSON.stringify(body) }),
+  withdrawRequest: (id: number) => fetchAPI(`/tools/requests/${id}`, { method: 'DELETE' }),
   getUpcomingTools: () => fetchAPI('/tools/upcoming'),
   getConnectedTools: () => fetchAPI('/tools/connected'),
   connectTool: (toolkit: string) => fetchAPI(`/tools/connect/${toolkit}`, { method: 'POST' }),
@@ -67,7 +73,7 @@ export const api = {
   deleteConversations: () => fetchAPI('/users/me/conversations', { method: 'DELETE' }),
 
   // Activity and health
-  getAuditLog: (beforeId?: number) => fetchAPI(`/users/me/audit?limit=50${beforeId ? `&before_id=${beforeId}` : ''}`),
+  getAuditLog: (beforeId?: number, limit = 50) => fetchAPI(`/users/me/audit?limit=${limit}${beforeId ? `&before_id=${beforeId}` : ''}`),
   getHealth: () => fetchAPI('/health/details'),
 
   // User
@@ -86,9 +92,25 @@ export const api = {
 };
 
 export type User = { user_id: string; email: string; name: string; picture?: string; isGuest?: boolean };
-export type LinkingStatus = { linked: boolean; phone_number?: string; linked_at?: string };
+export type LinkingStatus = { linked: boolean; phone_number?: string; linked_at?: string; assistant_number?: string | null };
 export type Tool = { toolkit: string; status: string };
-export type AvailableTool = { name: string; label: string; icon: string; logo?: string };
+export type AvailableTool = { name: string; label: string; logo?: string };
+export type CatalogApp = {
+  slug: string; name: string; description: string; logo: string; categories: string[]; tools: number;
+  how: 'sign_in' | 'key' | 'none' | 'setup'; access: 'open' | 'request';
+};
+export type Catalog = { apps: CatalogApp[]; matches: number; total: number; categories: string[] };
+export type AppRequestInput = {
+  name: string; reason?: string; website?: string; docs_url?: string;
+  importance?: 'useful' | 'important' | 'essential'; frequency?: 'daily' | 'weekly' | 'monthly' | 'rarely'; people?: number;
+};
+export type AppRequest = {
+  id: number; name: string; slug: string | null; category: string | null;
+  status: 'new' | 'reviewing' | 'planned' | 'added' | 'declined'; answer: string | null; decided_at: string | null;
+  reason: string | null; website: string | null; docs_url: string | null;
+  importance: AppRequestInput['importance']; frequency: AppRequestInput['frequency'] | null; people: number;
+  source: 'dashboard' | 'whatsapp'; created_at: string;
+};
 export type Memory = { id: string; memory?: string; text?: string; created_at?: string };
 
 export type TaskStatus = 'open' | 'done' | 'dismissed';
@@ -97,7 +119,7 @@ export type TaskInput = { title: string; due?: string; priority?: TaskPriority; 
 export type Task = {
   id: string; title: string; details: string | null; assignee: string | null;
   priority: TaskPriority; status: TaskStatus;
-  due_at: string | null; due_has_time: boolean; remind_at: string | null;
+  due_at: string | null; due_day?: string | null; due_has_time: boolean; remind_at: string | null;
   source: string; source_url: string | null; created_at: string; completed_at: string | null;
 };
 export type NoteSpace = 'company' | 'project';

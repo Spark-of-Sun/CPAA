@@ -53,7 +53,9 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
-            target_metadata=target_metadata
+            target_metadata=target_metadata,
+            include_schemas=True,  # our tables are in public and in integrations
+            include_name=lambda name, kind, parents: kind != "schema" or name in (None, "integrations"),
         )
 
         with context.begin_transaction():

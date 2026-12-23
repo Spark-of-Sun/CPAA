@@ -69,6 +69,16 @@ async def _db_load(uid: str) -> Optional[Tuple[str, Dict]]:
         return (row.tier, row.settings or {}) if row else None
 
 
+async def enabled_users() -> list:
+    """Users with alerts on for at least one app, from the database"""
+    from sqlalchemy import select
+    from src.database import async_session
+    from src.models.db_models import UserTriggerSettings
+    async with async_session() as s:
+        rows = (await s.execute(select(UserTriggerSettings.user_id, UserTriggerSettings.settings))).all()
+    return [u for u, doc in rows if any(t.get("enabled") for t in ((doc or {}).get("toolkits") or {}).values())]
+
+
 async def _db_save(uid: str, tier: Optional[str], doc: Dict):
     from sqlalchemy import select
     from src.database import async_session
@@ -86,8 +96,15 @@ async def _db_save(uid: str, tier: Optional[str], doc: Dict):
         await s.commit()
 
 
-async def load(uid: str, phone: Optional[str] = None) -> Tuple[str, Dict]:
-    """(tier, settings) with defaults filled in."""
+def editing(uid: str):
+    """Hold this from load() to save(): the whole document is saved, so two changes at once would lose one."""
+    from src.services.redis_client import redis_client
+    return redis_client.shared_lock(f"trgset:{uid}", wait=60)
+
+
+async def load(uid: str, phone: Optional[str] = None, strict: bool = False) -> Tuple[str, Dict]:
+    """(tier, settings) with defaults filled in. Use strict=True before saving: it raises when the stored
+    settings can't be read, instead of giving defaults that would then overwrite them."""
     if phone is None:  # needed for the default summary time (20:0X)
         try:
             from src.services.whatsapp_linking import whatsapp_linking
@@ -106,7 +123,10 @@ async def load(uid: str, phone: Optional[str] = None) -> Tuple[str, Dict]:
                 tier, doc = found
         except Exception as e:
             tlog.warning(f"settings DB load failed for {uid}: {type(e).__name__} {str(e)[:100]}")
-        await store.set_str(CACHE_KEY.format(uid=uid), crypto.encrypt({"tier": tier, "settings": doc}))
+            if strict:
+                raise SettingsError("Your alert settings can't be reached right now. Please try again.", 503)
+        else:  # never remember a failed read as "no settings"
+            await store.set_str(CACHE_KEY.format(uid=uid), crypto.encrypt({"tier": tier, "settings": doc}))
     merged = default_settings(phone)
     for k, v in (doc or {}).items():
         merged[k] = v
@@ -242,8 +262,9 @@ def in_quiet_hours(doc: Dict, now: Optional[datetime] = None) -> bool:
 async def set_tier(uid: str, tier: str):
     if tier not in TIERS:
         raise SettingsError(f"tier must be one of {TIERS}")
-    _, doc = await load(uid)
-    await save(uid, doc, tier=tier)
+    async with editing(uid):
+        _, doc = await load(uid, strict=True)
+        await save(uid, doc, tier=tier)
 
 
 if __name__ == "__main__":

@@ -10,9 +10,11 @@ services:
     command: >
       redis-server
       --maxmemory 64mb
-      --maxmemory-policy allkeys-lru
-      --appendonly no
-      --save ""
+      --maxmemory-policy volatile-lru
+      --appendonly yes
+      --save 300 1
+    volumes:
+      - redis-data:/data  # alerts waiting to be sent and approvals survive restarts
     networks:
       - cpaa-network
     healthcheck:
@@ -26,6 +28,7 @@ services:
       dockerfile: Dockerfile
     container_name: cpaa-backend
     restart: unless-stopped
+    stop_grace_period: 120s  # let replies in progress finish
     env_file:
       - .env
     environment:
@@ -180,6 +183,7 @@ services:
       - logging
 
 volumes:
+  redis-data:
   agent-sessions:
   app-logs:
   elastic-data:

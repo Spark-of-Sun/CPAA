@@ -19,16 +19,17 @@ from zoneinfo import ZoneInfo
 
 from src.services import metrics
 from src.services.triggers import store
-from src.services.triggers.config import CHOICE_TO_PRIORITY, PRIORITIES, SURVEY_QUESTIONS
+from src.services.triggers.config import CHOICE_TO_PRIORITY, PRIORITIES, SURVEY_QUESTIONS, TOOLKIT_DEFAULTS
 from src.services.triggers.log import tlog
 
 GEMINI_MODELS = [m.strip() for m in os.getenv(
     "TRIGGER_GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite"
 ).split(",") if m.strip()]
 FALLBACK_MODEL = os.getenv("TRIGGER_FALLBACK_MODEL", "apac.amazon.nova-micro-v1:0").strip()
-TIMEOUT_SECONDS = float(os.getenv("TRIGGER_RATER_TIMEOUT", "10"))
+TIMEOUT_SECONDS = float(os.getenv("TRIGGER_RATER_TIMEOUT", "20"))
 COOLDOWN_SECONDS = 300
-MAX_OUTPUT_TOKENS = 6000  # up to 50 items per batch
+PER_CALL = 25  # items in one model call; more would run out of time or output tokens
+MAX_OUTPUT_TOKENS = 6000
 
 # Optional local model via Ollama (for a bigger server). Tried first when on; any
 # failure falls through to the Gemini rotation. NOT tested yet.
@@ -242,7 +243,7 @@ async def _rate_with_models(prompt: str, n: int) -> Tuple[List[Rating], str]:
 def _exception(item: Dict, settings: Dict) -> Optional[Tuple[str, str]]:
     exc = settings.get("exceptions") or {}
     hay_actor = (item.get("actor") or "").lower()
-    hay_text = f"{item.get('title', '')} {item.get('text', '')}".lower()
+    hay_text = f"{item.get('title', '')} {item.get('full') or ''} {item.get('text', '')}".lower()
     for e in exc.get("emails") or []:
         v = (e.get("value") or "").lower().strip()
         if v and v in hay_actor and (not e.get("toolkit") or e["toolkit"] == item["toolkit"]):
@@ -251,8 +252,12 @@ def _exception(item: Dict, settings: Dict) -> Optional[Tuple[str, str]]:
         v = (e.get("value") or "").lower().strip()
         if v and v in hay_text and (not e.get("toolkit") or e["toolkit"] == item["toolkit"]):
             return CHOICE_TO_PRIORITY.get(e.get("priority", "high"), "high"), f"exception: “{v}”"
-    if ((settings.get("survey") or {}).get("toolkits") or {}).get(item["toolkit"]) == "ignore":
+    default = TOOLKIT_DEFAULTS.get(item["toolkit"])
+    chosen = ((settings.get("survey") or {}).get("toolkits") or {}).get(item["toolkit"]) or default
+    if chosen == "ignore":
         return "insignificant", f"{item['toolkit']} set to ignore"
+    if default == "high" and chosen == "high":
+        return "high", f"{item['toolkit']} alerts are high priority"
     # Gmail already labelled it as promotion: use the user's own answer for those, no model needed
     if "CATEGORY_PROMOTIONS" in ((item.get("meta") or {}).get("labels") or []):
         choice = ((settings.get("survey") or {}).get("answers") or {}).get("marketing", "ignore")
@@ -297,16 +302,19 @@ def by_keywords(items: List[Dict]) -> List[Dict]:
 
 
 async def rate(items: List[Dict], settings: Dict) -> Optional[List[Dict]]:
-    """Rank and classify all items in one model call, most important first.
+    """Rank and classify all items, most important first (one model call for up to PER_CALL items).
     None if no model could answer; the caller tries again later."""
-    results, model = await _rate_with_models(_prompt(items, settings), len(items))
-    metrics.RATER_CALLS.labels("ok" if results else "failed").inc()
-    if not results:
-        return None
-    out = [{**it, **r, "rated_by": model} for it, r in zip(items, results)]
+    out = []
+    for n in range(0, len(items), PER_CALL):
+        part = items[n:n + PER_CALL]
+        results, model = await _rate_with_models(_prompt(part, settings), len(part))
+        metrics.RATER_CALLS.labels("ok" if results else "failed").inc()
+        if not results:
+            return None
+        out += [{**it, **r, "rated_by": model} for it, r in zip(part, results)]
     order = {p: n for n, p in enumerate(PRIORITIES)}
     out.sort(key=lambda it: (-order[it["priority"]], -it["score"]))
     for rank, it in enumerate(out, 1):
         tlog.info(f"ranked #{rank}/{len(out)} {it['toolkit']} {it['id']} -> {it['priority']} score={it['score']} "
-                  f"{it['category']} by {model} ({it['reason']})")
+                  f"{it['category']} by {it['rated_by']} ({it['reason']})")
     return out

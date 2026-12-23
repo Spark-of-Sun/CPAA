@@ -14,21 +14,21 @@ else
 fi
 
 # Check providers
-echo -e "\n📋 Available OAuth providers:"
+echo -e "\nAvailable OAuth providers:"
 curl -s "http://localhost:8000/oauth/providers" | jq -r '.[] | "   • \(.display_name) (\(.name)) - \(.scopes | length) scopes"'
 
 # Check authentication status
-echo -e "\n🔐 Authentication status:"
+echo -e "\nAuthentication status:"
 AUTH_STATUS=$(curl -s -c cookies.txt -b cookies.txt "http://localhost:8000/auth/status")
 echo "   $AUTH_STATUS"
 
 if echo "$AUTH_STATUS" | grep -q "Authentication required"; then
-    echo -e "\n❗ You need to authenticate first:"
+    echo -e "\nYou need to authenticate first:"
     echo "   1. Open browser: http://localhost:8000/auth/login"
     echo "   2. Complete Auth0 login"
     echo "   3. Run this script again"
     echo ""
-    echo "🌐 Opening login page..."
+    echo "Opening login page..."
     if command -v xdg-open > /dev/null; then
         xdg-open "http://localhost:8000/auth/login"
     elif command -v open > /dev/null; then
@@ -39,7 +39,7 @@ if echo "$AUTH_STATUS" | grep -q "Authentication required"; then
 else
     echo "   You are authenticated!"
     
-    echo -e "\n🔗 Starting Google OAuth flow..."
+    echo -e "\nStarting Google OAuth flow..."
     OAUTH_RESPONSE=$(curl -s -c cookies.txt -b cookies.txt \
       -X POST \
       -H "Content-Type: application/json" \
@@ -50,7 +50,7 @@ else
     # Extract and display auth URL
     AUTH_URL=$(echo "$OAUTH_RESPONSE" | jq -r '.auth_url // empty')
     if [ ! -z "$AUTH_URL" ]; then
-        echo -e "\n🌐 Complete OAuth by opening this URL:"
+        echo -e "\nComplete OAuth by opening this URL:"
         echo "$AUTH_URL"
         echo ""
         echo " Opening OAuth page..."
@@ -67,5 +67,5 @@ fi
 # Cleanup
 rm -f cookies.txt
 
-echo -e "\n💡 After completing OAuth, check your session:"
+echo -e "\nAfter completing OAuth, check your session:"
 echo "   curl -s http://localhost:8000/oauth/session"

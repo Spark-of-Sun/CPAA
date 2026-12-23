@@ -93,6 +93,7 @@ class SlimTool(AgentTool):
 
 _TAGS = re.compile(r"<(script|style|head)\b.*?</\1>|<[^>]{1,2000}>", re.S | re.I)
 _BLOB = re.compile(r"[A-Za-z0-9+/_=-]{200,}")
+_SIGNED = re.compile(r"[?&](x-amz-|x-goog-|signature|sig|token|access_token|expires|se|key|hash|policy)", re.I)
 _LONG_QUERY = re.compile(r"(https?://[^\s\"'<>?]{1,200})\?[^\s\"'<>]{80,}")
 
 
@@ -100,8 +101,11 @@ def clean_text(text: str) -> str:
     if "<" in text and re.search(r"</?(html|body|div|p|br|table|span|a)\b", text, re.I):
         text = _TAGS.sub(" ", text)
         text = text.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'")
-    text = _LONG_QUERY.sub(r"\1", text)  # tracking parameters
+    # Long queries are nearly always tracking, except in signed links, which don't open without them
+    signed = [m.group(0) for m in _LONG_QUERY.finditer(text) if _SIGNED.search(m.group(0))]
+    text = _LONG_QUERY.sub(lambda m: f"\x00{signed.index(m.group(0))}\x00" if m.group(0) in signed else m.group(1), text)
     text = _BLOB.sub("[data omitted]", text)
+    text = re.sub(r"\x00(\d+)\x00", lambda m: signed[int(m.group(1))], text)
     return re.sub(r"[ \t\r\f\v\u200b-\u200f\u034f\u00ad]+", " ", re.sub(r"\s*\n\s*\n\s*", "\n", text)).strip()
 
 
