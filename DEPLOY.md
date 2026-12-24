@@ -216,11 +216,11 @@ There is one alert address per Composio project. Registering a new one replaces 
 ## 9. Updating
 
 ```bash
-cd ~/CPAA && git pull
-docker compose build backend && docker compose build frontend
-docker compose run --rm backend alembic upgrade head
-docker compose up -d
+cd ~/CPAA && ./update.sh
 ```
+
+It pulls the latest commit, rebuilds, updates the database, restarts and ends with `OK`. Your `.env` and domain
+settings are kept. If the build or the database update fails, the old version keeps running.
 
 **To go back:** `git checkout <previous commit>`, rebuild, and start. New tables can stay; older code ignores them.
 
