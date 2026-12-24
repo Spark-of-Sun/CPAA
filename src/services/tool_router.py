@@ -21,6 +21,8 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from strands import ToolContext, tool
 
+from src.services.action_guard import title_of
+
 MAX_TOOLS = int(os.getenv("MAX_TOOLS_PER_CALL", "16"))
 TOOL_TOKENS = int(os.getenv("MAX_TOOL_TOKENS", "10000"))
 FIND_TOOLS_LIMIT = 8
@@ -287,6 +289,25 @@ def choose(index: ToolIndex, message: str) -> List[str]:
     return out
 
 
+def abilities(index: ToolIndex, local: Iterable = (), per_app: int = 25) -> str:
+    """What the assistant can do for this user, read from the tools they really have: the model only sees the few
+    chosen for a message, and would otherwise have to guess at the rest."""
+    lines = []
+    for app, names in sorted(index.by_app.items()):
+        if app == "COMPOSIO" or not names:
+            continue
+        usual = [n for rule in ACTION_RULES.get(app, []) for n in rule[1] if n in index.tools]
+        shown = list(dict.fromkeys(usual + sorted(names, key=lambda n: (len(n), n))))[:per_app]
+        actions = [title_of(n).partition(": ")[2] or title_of(n) for n in shown]
+        more = f", and {len(names) - len(shown)} more" if len(names) > len(shown) else ""
+        lines.append(f"- {title_of(shown[0]).partition(': ')[0]}: {', '.join(actions)}{more}")
+    for t in local:
+        about = str(_spec(t).get("description") or "").strip().split("\n")[0]
+        if about:
+            lines.append(f"- {about}")
+    return "\n".join(lines)
+
+
 def is_certain(index: ToolIndex, message: str) -> bool:
     """A short request where the hand-written rules matched: the right tools are loaded, so
     find_tools would only tempt the model into an extra call."""
@@ -310,7 +331,7 @@ def last_used(user_id: str) -> List[str]:
 
 def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None, hints: Optional[Dict[str, str]] = None):
     apps = sorted(a.replace("_", " ").title() for a in index.names)
-    listing = ", ".join(apps[:12]) + (f" and {len(apps) - 12} more" if len(apps) > 12 else "") or "none"
+    listing = ", ".join(apps[:40]) + (f" and {len(apps) - 40} more" if len(apps) > 40 else "") or "none"
 
     @tool(context=True, description=f"Only if none of your tools fits: load others. Connected apps: {listing}. Also: tasks, chat history, "
                                     "knowledge, availability. Then call what it returns.")
