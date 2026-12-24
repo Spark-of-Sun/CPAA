@@ -8,8 +8,11 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 
 fail() { echo; echo "FAILED: $1"; exit 1; }
-get() { sed -n "s/^$1=//p" .env | tail -1; }
-put() { { grep -v "^$1=" .env || true; printf '%s=%s\n' "$1" "$2"; } > .env.new; chmod 600 .env.new; mv .env.new .env; }  # the last line may lack its line break
+get() {  # the last one counts, as for Docker; without quotes, spaces around it or Windows line ends
+  sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" .env | tail -1 | tr -d '\r' |
+    sed -E "s/[[:space:]]+$//; s/^\"([^\"]*)\".*/\1/; s/^'([^']*)'.*/\1/"
+}
+put() { { grep -vE "^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=" .env || true; printf '%s=%s\n' "$1" "$2"; } > .env.new; chmod 600 .env.new; mv .env.new .env; }  # the last line may lack its line break
 tool() { docker compose run --rm -T db-sync sh /db/sync.sh "$1" < /dev/null; }
 healthy() {
   for _ in $(seq 30); do
@@ -29,7 +32,9 @@ exec 9> .git/update.lock
 case "${1:-}" in
 setup)
   is_local && fail "this server already uses its own database"
-  [[ "$(get DATABASE_URL)" == postgresql*neon.tech* ]] || fail "DATABASE_URL in .env is not a Neon address"
+  url=$(get DATABASE_URL)
+  [ -n "$url" ] || fail "DATABASE_URL is missing or empty in .env"
+  [[ "$url" == postgres*://*neon.tech* ]] || fail "DATABASE_URL in .env is not a Neon address. It reads: $(sed -E 's#//[^@]*@#//***@#' <<< "$url")"
   umask 077; cp .env .env.before-localdb
   back() { trap - EXIT; echo "Going back to Neon"; cp .env.before-localdb .env; docker compose up -d backend || true; fail "$1. The site uses Neon as before"; }
   trap 'back "a step did not work"' EXIT  # whatever goes wrong from here on, also Ctrl+C
