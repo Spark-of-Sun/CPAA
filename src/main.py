@@ -24,6 +24,7 @@ from src.services.rate_limit import RateLimitMiddleware
 from src.services.redis_client import redis_client
 from src.services.agent_manager import agent_manager
 from src.services.trigger_service import trigger_service
+from src.services.composio_service import composio_service
 from src.services.task_service import task_scheduler
 
 
@@ -47,10 +48,14 @@ async def lifespan(app: FastAPI):
 
     # Task reminders
     task_scheduler.start()
-    
+
+    warm_up = asyncio.create_task(composio_service.catalog_page())  # so the first visitor doesn't wait for it
+    warm_up.add_done_callback(lambda t: t.cancelled() or t.exception())  # tried again when someone asks
+
     print("Personal Agent API started")
     yield
     # Shutdown
+    warm_up.cancel()
     task_scheduler.stop()
     await trigger_service.stop()
     await agent_manager.close()

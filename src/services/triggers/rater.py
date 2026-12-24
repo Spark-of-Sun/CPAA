@@ -1,10 +1,10 @@
 """Priority rating for trigger items.
 
-Order: Gemini free-tier models in rotation (TRIGGER_GEMINI_MODELS). A model that
-returns 429 RESOURCE_EXHAUSTED is skipped until its daily quota resets (midnight
-Pacific); one that returns 503 / times out is skipped for COOLDOWN_SECONDS. Only
-when every Gemini model fails is the Bedrock fallback used (TRIGGER_FALLBACK_MODEL,
-Nova Micro by default).
+Always Google's free tier first, whichever provider MODEL_PROVIDER picks for the chat:
+the Gemini models in TRIGGER_GEMINI_MODELS in turn. A model whose daily quota is used up
+is skipped until it resets (midnight Pacific), one over its per-minute limit for a minute,
+and one that fails or times out for COOLDOWN_SECONDS. Only when none of them can answer is
+the paid Bedrock fallback used, see fallback_model().
 
 The user's own exceptions (email addresses / phrases) and toolkits they marked
 "ignore" are applied directly, without a model call.
@@ -25,7 +25,6 @@ from src.services.triggers.log import tlog
 GEMINI_MODELS = [m.strip() for m in os.getenv(
     "TRIGGER_GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite"
 ).split(",") if m.strip()]
-FALLBACK_MODEL = os.getenv("TRIGGER_FALLBACK_MODEL", "apac.amazon.nova-micro-v1:0").strip()
 TIMEOUT_SECONDS = float(os.getenv("TRIGGER_RATER_TIMEOUT", "20"))
 COOLDOWN_SECONDS = 300
 PER_CALL = 25  # items in one model call; more would run out of time or output tokens
@@ -40,6 +39,24 @@ LOCAL_TIMEOUT_SECONDS = float(os.getenv("LOCAL_MODEL_TIMEOUT", "20"))
 
 _gemini_client = None
 _bedrock_client = None
+
+
+def fallback_model() -> str:
+    """The Bedrock model for when no Gemini model can answer: TRIGGER_FALLBACK_MODEL ("off" for none). Left empty, it is
+    the chat's own model if the chat runs on Bedrock, and none otherwise, so nothing is paid for unasked."""
+    chosen = os.getenv("TRIGGER_FALLBACK_MODEL", "").strip()
+    if chosen.lower() in ("off", "none"):
+        return ""
+    if chosen:
+        return chosen
+    from src.services.agent_manager import MODEL, BedrockModel
+    return MODEL.config["model_id"] if isinstance(MODEL, BedrockModel) else ""
+
+
+def describe() -> str:
+    """For the startup log"""
+    key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+    return f"{f'Google free tier [{GEMINI_MODELS[0]}]' if key and GEMINI_MODELS else 'no Google key'}, fallback {fallback_model() or 'none'}"
 
 
 # ── prompt ──────────────────────────────────────────────────────────────────
@@ -166,17 +183,20 @@ async def _call_gemini(model: str, prompt: str) -> str:
 async def _call_bedrock(model: str, prompt: str) -> str:
     global _bedrock_client
     if _bedrock_client is None:
-        import boto3
         from botocore.config import Config
-        _bedrock_client = boto3.client(
-            "bedrock-runtime", region_name=os.getenv("AWS_REGION", "ap-south-1"),
-            config=Config(retries={"max_attempts": 1}, read_timeout=TIMEOUT_SECONDS, connect_timeout=5))
+        from src.services.agent_manager import _create_aws_boto_session  # the same AWS login as the chat
+        _bedrock_client = _create_aws_boto_session().client(
+            "bedrock-runtime", config=Config(retries={"max_attempts": 1}, read_timeout=TIMEOUT_SECONDS, connect_timeout=5))
+
+    limits = {"maxTokens": MAX_OUTPUT_TOKENS}
+    if "nova" in model:  # not every model accepts it
+        limits["temperature"] = 0
 
     def run():
         r = _bedrock_client.converse(
             modelId=model, system=[{"text": SYSTEM}],
             messages=[{"role": "user", "content": [{"text": prompt}]}],
-            inferenceConfig={"maxTokens": MAX_OUTPUT_TOKENS, "temperature": 0})
+            inferenceConfig=limits)
         return "".join(b.get("text", "") for b in r["output"]["message"]["content"])
 
     return await asyncio.wait_for(asyncio.to_thread(run), timeout=TIMEOUT_SECONDS + 5)
@@ -221,22 +241,26 @@ async def _rate_with_models(prompt: str, n: int) -> Tuple[List[Rating], str]:
             tlog.warning(f"rater {model}: unparseable reply, trying next model")
         except Exception as e:
             msg = str(e)
-            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+            if ("429" in msg or "RESOURCE_EXHAUSTED" in msg) and "PerMinute" in msg and "PerDay" not in msg:
+                await store.set_str(f"rater:cooldown:{model}", "1", 60)
+                tlog.warning(f"rater {model}: over its per-minute limit, skipping for a minute")
+            elif "429" in msg or "RESOURCE_EXHAUSTED" in msg:
                 ttl = _seconds_to_pacific_midnight()
                 await store.set_str(f"rater:exhausted:{model}", "1", ttl)
                 tlog.warning(f"rater {model}: daily quota used up, skipping for {ttl // 60} min")
             else:
                 await store.set_str(f"rater:cooldown:{model}", "1", COOLDOWN_SECONDS)
                 tlog.warning(f"rater {model}: {type(e).__name__} {msg[:120]}, cooling down {COOLDOWN_SECONDS}s")
-    if not FALLBACK_MODEL:  # TRIGGER_FALLBACK_MODEL= (empty) keeps it free
+    fallback = fallback_model()
+    if not fallback:
         return [], "none"
     try:
-        parsed = _parse(await _call_bedrock(FALLBACK_MODEL, prompt), n)
+        parsed = _parse(await _call_bedrock(fallback, prompt), n)
         if parsed:
-            return parsed, FALLBACK_MODEL
-        tlog.error(f"rater fallback {FALLBACK_MODEL}: unparseable reply")
+            return parsed, fallback
+        tlog.error(f"rater fallback {fallback}: unparseable reply")
     except Exception as e:
-        tlog.error(f"rater fallback {FALLBACK_MODEL} failed: {type(e).__name__} {str(e)[:160]}")
+        tlog.error(f"rater fallback {fallback} failed: {type(e).__name__} {str(e)[:160]}")
     return [], "none"
 
 

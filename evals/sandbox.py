@@ -52,7 +52,7 @@ def isolate(provider: str, model: str):
         "AGENT_SESSION_TYPE": "file", "AGENT_SESSION_DIR": str(ROOT / "evals/results/.sessions"), "TRIGGER_LOG_DIR": str(ROOT / "evals/results/.logs"),
         "TRIGGER_ENCRYPTION_KEY": Fernet.generate_key().decode(), "EMBEDDING_PROVIDER": "off", "LOCAL_MODEL_RERANKER": "off",
         "TRIGGER_GEMINI_MODELS": env.get("TRIGGER_GEMINI_MODELS") or "gemini-3.5-flash-lite",
-        "TRIGGER_FALLBACK_MODEL": env.get("TRIGGER_FALLBACK_MODEL") or "" if provider == "bedrock" else "",  # never spend on AWS unasked
+        "TRIGGER_FALLBACK_MODEL": env.get("TRIGGER_FALLBACK_MODEL") or "off" if provider == "bedrock" else "off",  # never spend on AWS unasked
         "MODEL_PROVIDER": "google" if provider == "stub" else provider,
         "MODEL_ID": model or ((env.get("MODEL_ID") or "") if (env.get("MODEL_PROVIDER") or "").lower() == provider else ""),
     })

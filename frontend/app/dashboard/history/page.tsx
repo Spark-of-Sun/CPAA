@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { api, ChatMessage } from "@/lib/api"
+import { useRemembered } from "@/lib/remember"
 import { useGuest } from "@/contexts/guest-context"
 import { ConfirmDialog, EmptyState, ErrorState, Loading, PageHeader } from "@/components/dashboard/page"
 import { Button } from "@/components/ui/button"
@@ -13,7 +14,7 @@ const PAGE = 50
 
 export default function HistoryPage() {
   const { isGuest } = useGuest()
-  const [messages, setMessages] = useState<ChatMessage[]>([]) // newest first
+  const [messages, setMessages] = useRemembered<ChatMessage[]>("history", []) // newest first
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [more, setMore] = useState(false)
@@ -32,7 +33,7 @@ export default function HistoryPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setMessages])
 
   useEffect(() => {
     if (isGuest) setLoading(false)

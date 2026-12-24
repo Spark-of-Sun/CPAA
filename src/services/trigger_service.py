@@ -88,6 +88,7 @@ class TriggerService:
         self._scheduler_task = asyncio.create_task(self._scheduler())
         self._rank_task = asyncio.create_task(self._rank_loop())
         backend(f"Triggers ready (MODE={MODE}, log: logs/triggers.log)")
+        backend(f"Alerts rated by {rater.describe()}")
 
     async def stop(self):
         self._stop.set()
@@ -432,7 +433,7 @@ class TriggerService:
             return list(prof["default_triggers"])
         plan = []
         try:
-            types_ = getattr(self._composio.triggers.list(toolkit_slugs=[toolkit]), "items", [])
+            types_ = getattr(self._composio.triggers.list(toolkit_slugs=[toolkit], limit=100), "items", [])
         except Exception as e:
             raise tsettings.SettingsError(f"could not list {toolkit} triggers: {e}", 502)
         for t in types_:
@@ -444,6 +445,28 @@ class TriggerService:
         if not plan:
             raise tsettings.SettingsError(f"{toolkit} has no triggers that work without extra setup", 422)
         return plan
+
+    async def can_alert(self, toolkit: str) -> bool:
+        """Whether alerts can be turned on for this app at all. Many apps offer none."""
+        if toolkit in TOOLKIT_PROFILES:
+            return True
+        key = f"trg:can_alert:{toolkit}"
+        try:
+            known = await store.get_str(key)
+            if known:
+                return known == "yes"
+            try:
+                await asyncio.to_thread(self._trigger_plan, toolkit)
+                able = True
+            except tsettings.SettingsError as e:
+                if e.status != 422:  # not known right now: better shown than missing
+                    return True
+                able = False
+            await store.set_str(key, "yes" if able else "no", ttl=24 * 3600)
+            return able
+        except Exception as e:
+            tlog.warning(f"alerts of {toolkit} not checked: {type(e).__name__} {str(e)[:100]}")
+            return True
 
     async def enable_toolkit(self, uid: str, toolkit: str, toolkit_answer: Optional[str] = None) -> Dict:
         toolkit = toolkit.lower()

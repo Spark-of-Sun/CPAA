@@ -4,6 +4,7 @@ import { CSSProperties, useEffect, useState } from "react"
 import Link from "next/link"
 import { Bell, CalendarClock, Check, History, ListTodo, type LucideIcon, Plug, RefreshCw } from "lucide-react"
 import { api, AuditEntry, LinkingStatus, Task, Tool } from "@/lib/api"
+import { useRemembered } from "@/lib/remember"
 import { appLabel } from "@/lib/apps"
 import { describeAudit, outcomeOf } from "@/lib/audit"
 import { dueMoment, dueText, isOverdue } from "@/lib/task-format"
@@ -74,12 +75,12 @@ const byDue = (a: Task, b: Task) => (a.due_at ? Date.parse(a.due_at) : Infinity)
 export default function DashboardPage() {
   const greeting = useGreeting()
   const { isGuest, user } = useGuest()
-  const [data, setData] = useState<Overview | null>(isGuest ? GUEST : null)
+  const [data, setData] = useRemembered<Overview | null>("overview", isGuest ? GUEST : null)
   const [refreshing, setRefreshing] = useState(false)
 
   useEffect(() => {
     if (!isGuest) fetchOverview().then(setData)
-  }, [isGuest])
+  }, [isGuest, setData])
 
   const load = async () => {
     setRefreshing(true)

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api, Memory } from "@/lib/api"
+import { recall, useRemembered } from "@/lib/remember"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { useGuest } from "@/contexts/guest-context"
 import { ConfirmDialog, EmptyState, ErrorState, Loading, PageHeader, Panel, RowList, Section } from "@/components/dashboard/page"
@@ -14,14 +15,14 @@ import { Brain, Copy, Loader2, Plus, Trash2 } from "lucide-react"
 
 export default function MemoryPage() {
   const { isGuest, requireAuth } = useGuest()
-  const [allMemories, setAllMemories] = useState<Memory[]>([])
+  const [allMemories, setAllMemories] = useRemembered<Memory[]>("memories", [])
   const [search, setSearch] = useState("")
   const [newMemory, setNewMemory] = useState("")
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSearchingSemantic, setIsSearchingSemantic] = useState(false)
   const [semanticExtraResults, setSemanticExtraResults] = useState<Memory[]>([])
   const searched = useRef<string | null>(null)
-  const [pageLoading, setPageLoading] = useState(true)
+  const [pageLoading, setPageLoading] = useState(() => !recall("memories"))
   const [failed, setFailed] = useState(false)
 
   const starterTemplates = [
@@ -41,7 +42,7 @@ export default function MemoryPage() {
     } finally {
       setPageLoading(false)
     }
-  }, [])
+  }, [setAllMemories])
 
   useEffect(() => {
     if (isGuest) setPageLoading(false)

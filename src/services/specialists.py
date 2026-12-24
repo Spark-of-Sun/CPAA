@@ -83,7 +83,7 @@ def _recent_text(messages: List[Dict]) -> str:
     for m in messages:
         text = " ".join(b["text"] for b in m.get("content") or [] if isinstance(b, dict) and b.get("text"))
         if text.strip():
-            lines.append(f"{'User' if m['role'] == 'user' else 'Kai'}: {text.strip()[:800]}")
+            lines.append(f"{'User' if m['role'] == 'user' else 'Kai'}: {text.strip()[:1600]}")
     return "\n".join(lines[-CONTEXT_MESSAGES:])
 
 

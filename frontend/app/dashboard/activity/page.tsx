@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { api, AuditEntry } from "@/lib/api"
+import { useRemembered } from "@/lib/remember"
 import { describeAudit, outcomeOf } from "@/lib/audit"
 import { useGuest } from "@/contexts/guest-context"
 import { EmptyState, ErrorState, Loading, PageHeader, RowList, Status } from "@/components/dashboard/page"
@@ -12,7 +13,7 @@ const PAGE = 50
 
 export default function ActivityPage() {
   const { isGuest } = useGuest()
-  const [entries, setEntries] = useState<AuditEntry[]>([])
+  const [entries, setEntries] = useRemembered<AuditEntry[]>("activity", [])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [more, setMore] = useState(false)
@@ -31,7 +32,7 @@ export default function ActivityPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setEntries])
 
   useEffect(() => {
     if (isGuest) setLoading(false)
