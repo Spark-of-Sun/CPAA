@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Dict, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from src.clock import utcnow
 from src.services.triggers import crypto, store
 from src.services.triggers.config import (
     CHOICE_TO_PRIORITY, FREE_DEFAULTS, PRO_LIMITS, SURVEY_CHOICES, SURVEY_IDS, TIERS,
@@ -92,7 +93,7 @@ async def _db_save(uid: str, tier: Optional[str], doc: Dict):
             row.settings = doc
             if tier:
                 row.tier = tier
-            row.updated_at = datetime.utcnow()
+            row.updated_at = utcnow()
         await s.commit()
 
 

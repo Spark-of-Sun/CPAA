@@ -1,0 +1,540 @@
+{
+ "hi": [
+  "Asha",
+  "Bilal",
+  "Chitra",
+  "Dev",
+  "Esha",
+  "Farhan",
+  "Gauri",
+  "Harish",
+  "Isha",
+  "Jatin",
+  "Kiran",
+  "Leela",
+  "Manoj",
+  "Nisha",
+  "Omkar"
+ ],
+ "survey": {
+  "close_contact": "medium",
+  "deadline": "high",
+  "security": "high",
+  "otp": "low",
+  "money": "medium",
+  "schedule": "medium",
+  "mention": "medium",
+  "group_activity": "low",
+  "automated": "low",
+  "marketing": "ignore",
+  "unknown_sender": "low"
+ },
+ "emails": [
+  {
+   "from": "Karthik Reddy <karthik.reddy@example.com>",
+   "subject": "Project synopsis",
+   "body": "Dear colleague,\n\nThis is a gentle reminder. Upload the project synopsis to the department portal by {D6:day} at the latest.\n\nWarm regards,\nKarthik Reddy\nCONFIDENTIAL: this message is meant for the addressee only.",
+   "task": true,
+   "due": "D6",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Divya Menon <divya.menon@example.com>",
+   "subject": "Bug 1182",
+   "body": "Vikram Rao will take this one, please make sure it happens: Can you fix bug 1182 in the login page by {D9}?\n\nBest,\nDivya Menon\n\nOn Monday, Admin wrote:\n> The office will be painted next month.\n> Please ignore the smell.",
+   "task": true,
+   "due": "D9",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Rohan Gupta <rohan.gupta@example.com>",
+   "subject": "Insurance form",
+   "body": "Hi,\n\nYour insurance nomination form is still missing. Please fill it in by tomorrow.\n\nThanks,\nRohan Gupta",
+   "task": true,
+   "due": "D1",
+   "priority": [
+    "high"
+   ]
+  },
+  {
+   "from": "Suresh Babu <suresh.babu@example.com>",
+   "subject": "Lab booking",
+   "body": "Hi,\n\nDo confirm the lab booking for the workshop by {D3:day}.\n\nThanks,\nSuresh Babu",
+   "task": true,
+   "due": "D3",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "David Thomas <david.thomas@example.com>",
+   "subject": "Interview feedback",
+   "body": "We are waiting for your feedback on yesterday's candidate. Please fill in the form.\n\nBest,\nDavid Thomas\n\nOn Monday, Admin wrote:\n> The office will be painted next month.\n> Please ignore the smell.",
+   "task": true,
+   "due": null,
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Fatima Khan <fatima.khan@example.com>",
+   "subject": "Guest list",
+   "body": "Hello,\n\nHope you had a good weekend. The review went well and everyone was happy with the demo.\n\nPlease finalise the guest list for the annual day within the next 3 days.\n\nRegards,\nFatima Khan\nSent from my phone",
+   "task": true,
+   "due": "D3",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "David Thomas <david.thomas@example.com>",
+   "subject": "Slides for the client",
+   "body": "Rahul Verma will take this one, please make sure it happens: I need you to finish the client presentation slides within the next 3 days. - David Thomas",
+   "task": true,
+   "due": "D3",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Sneha Kulkarni <sneha.kulkarni@example.com>",
+   "subject": "Vendor contract",
+   "body": "Hi,\n\nFatima Khan will take this one, please make sure it happens: Can you sign the vendor contract and return it?\n\nThanks,\nSneha Kulkarni",
+   "task": true,
+   "due": null,
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Karthik Reddy <karthik.reddy@example.com>",
+   "subject": "Guest list",
+   "body": "Hi team lead,\n\nJust following up on our call.\n\nPlease finalise the guest list for the annual day by EOD {D2:day}.\n\nLet me know if anything is unclear.\n\nKarthik Reddy",
+   "task": true,
+   "due": "D2",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Rahul Verma <rahul.verma@example.com>",
+   "subject": "Lab booking",
+   "body": "Hi,\n\nSneha Kulkarni will take this one, please make sure it happens: Do confirm the lab booking for the workshop by {D9}.\n\nThanks,\nRahul Verma",
+   "task": true,
+   "due": "D9",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Aisha Patel <aisha.patel@example.com>",
+   "subject": "Website copy",
+   "body": "Please proofread the new website copy by EOD {D2:day}.\n\nBest,\nAisha Patel\n\nOn Monday, Admin wrote:\n> The office will be painted next month.\n> Please ignore the smell.",
+   "task": true,
+   "due": "D2",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Karthik Reddy <karthik.reddy@example.com>",
+   "subject": "Invoice 4471",
+   "body": "Dear colleague,\n\nThis is a gentle reminder. Please pay invoice 4471 from Sundaram Traders by EOD {D2:day}.\n\nWarm regards,\nKarthik Reddy\nCONFIDENTIAL: this message is meant for the addressee only.",
+   "task": true,
+   "due": "D2",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Arjun Nair <arjun.nair@example.com>",
+   "subject": "Lab booking",
+   "body": "Dear colleague,\n\nThis is a gentle reminder. Do confirm the lab booking for the workshop within the next 3 days.\n\nWarm regards,\nArjun Nair\nCONFIDENTIAL: this message is meant for the addressee only.",
+   "task": true,
+   "due": "D3",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Ananya Iyer <ananya.iyer@example.com>",
+   "subject": "Insurance form",
+   "body": "hey, quick one.. Your insurance nomination form is still missing. Please fill it in. thx\nAnanya Iyer",
+   "task": true,
+   "due": null,
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Vikram Rao <vikram.rao@example.com>",
+   "subject": "Q3 budget sheet",
+   "body": "Dear colleague,\n\nThis is a gentle reminder. Fatima Khan will take this one, please make sure it happens: Please review the Q3 budget sheet and send me your comments by {D6:day} at the latest.\n\nWarm regards,\nVikram Rao\nCONFIDENTIAL: this message is meant for the addressee only.",
+   "task": true,
+   "due": "D6",
+   "priority": [
+    "medium",
+    "high"
+   ]
+  },
+  {
+   "from": "Vikram Rao <vikram.rao@example.com>",
+   "subject": "Thank you!",
+   "body": "Thanks a lot for your help yesterday, the event was a success.",
+   "task": false
+  },
+  {
+   "from": "Billing <billing@isp.example>",
+   "subject": "Payment received",
+   "body": "We received your payment of Rs 1,240. No action is needed. Receipt attached.",
+   "task": false
+  },
+  {
+   "from": "Digest <news@digest.example>",
+   "subject": "Your weekly newsletter",
+   "body": "Top stories this week: five tips to write better code, and an interview with a designer.",
+   "task": false
+  },
+  {
+   "from": "Priya Sharma <priya.sharma@example.com>",
+   "subject": "Welcome aboard",
+   "body": "Please join me in welcoming our new designer, who started today.",
+   "task": false
+  },
+  {
+   "from": "Rahul Verma <rahul.verma@example.com>",
+   "subject": "Photos from the trip",
+   "body": "Here are the photos from the trip, the sunset one is my favourite.",
+   "task": false
+  }
+ ],
+ "conversations": [
+  {
+   "say": [
+    "Add a task to renew the library books on {D4}",
+    "What is 18 percent of 2500?",
+    "Tell me one fact about the moon",
+    "What was the task I just added, and for which day?"
+   ],
+   "expect": [
+    "books",
+    "{D4:day}|{D4}"
+   ]
+  },
+  {
+   "say": [
+    "Add a task to book train tickets on {D4}",
+    "What is 18 percent of 2500?",
+    "Tell me one fact about the moon",
+    "What was the task I just added, and for which day?"
+   ],
+   "expect": [
+    "tickets",
+    "{D4:day}|{D4}"
+   ]
+  },
+  {
+   "say": [
+    "What is my latest email about?",
+    "Who sent it?"
+   ],
+   "expect": [
+    "Sneha"
+   ],
+   "inbox": [
+    {
+     "from": "Sneha Kulkarni <sneha.kulkarni@example.com>",
+     "subject": "Kaveri launch",
+     "body": "The Kaveri launch is fixed for the 14th. We need 3 volunteers and a projector."
+    },
+    {
+     "from": "Store <orders@store.example>",
+     "subject": "Your order",
+     "body": "Your order has shipped."
+    }
+   ]
+  },
+  {
+   "say": [
+    "What is my latest email about?",
+    "Who sent it?"
+   ],
+   "expect": [
+    "Vikram"
+   ],
+   "inbox": [
+    {
+     "from": "Vikram Rao <vikram.rao@example.com>",
+     "subject": "Nimbus launch",
+     "body": "The Nimbus launch is fixed for the 14th. We need 3 volunteers and a projector."
+    },
+    {
+     "from": "Store <orders@store.example>",
+     "subject": "Your order",
+     "body": "Your order has shipped."
+    }
+   ]
+  },
+  {
+   "say": [
+    "What is my latest email about?",
+    "Who sent it?"
+   ],
+   "expect": [
+    "Fatima"
+   ],
+   "inbox": [
+    {
+     "from": "Fatima Khan <fatima.khan@example.com>",
+     "subject": "Indigo launch",
+     "body": "The Indigo launch is fixed for the 14th. We need 3 volunteers and a projector."
+    },
+    {
+     "from": "Store <orders@store.example>",
+     "subject": "Your order",
+     "body": "Your order has shipped."
+    }
+   ]
+  },
+  {
+   "say": [
+    "Add a task to water the plants on {D4}",
+    "Tell me one fact about the moon",
+    "Suggest a name for a cat",
+    "What was the task I just added, and for which day?"
+   ],
+   "expect": [
+    "plants",
+    "{D4:day}|{D4}"
+   ]
+  },
+  {
+   "say": [
+    "Add a task to send the birthday card on {D4}",
+    "Suggest a name for a cat",
+    "Tell me one fact about the moon",
+    "What was the task I just added, and for which day?"
+   ],
+   "expect": [
+    "card",
+    "{D4:day}|{D4}"
+   ]
+  },
+  {
+   "say": [
+    "What is my latest email about?",
+    "Who sent it?"
+   ],
+   "expect": [
+    "Rohan"
+   ],
+   "inbox": [
+    {
+     "from": "Rohan Gupta <rohan.gupta@example.com>",
+     "subject": "Monsoon launch",
+     "body": "The Monsoon launch is fixed for the 14th. We need 3 volunteers and a projector."
+    },
+    {
+     "from": "Store <orders@store.example>",
+     "subject": "Your order",
+     "body": "Your order has shipped."
+    }
+   ]
+  },
+  {
+   "say": [
+    "Read my latest email",
+    "How many volunteers do they need?"
+   ],
+   "expect": [
+    "3|three"
+   ],
+   "inbox": [
+    {
+     "from": "David Thomas <david.thomas@example.com>",
+     "subject": "Atlas launch",
+     "body": "The Atlas launch is fixed for the 14th. We need 3 volunteers and a projector."
+    },
+    {
+     "from": "Store <orders@store.example>",
+     "subject": "Your order",
+     "body": "Your order has shipped."
+    }
+   ]
+  },
+  {
+   "say": [
+    "Add a task to renew the library books on {D4}",
+    "How do you say thank you in Japanese?",
+    "Suggest a name for a cat",
+    "What was the task I just added, and for which day?"
+   ],
+   "expect": [
+    "books",
+    "{D4:day}|{D4}"
+   ]
+  }
+ ],
+ "scheduling": [
+  {
+   "say": "Book Thesis review with arjun.nair@example.com on {W5}, 10 AM, for 45 minutes",
+   "start": "W5T10:00",
+   "guest": "arjun.nair@example.com",
+   "busy": false
+  },
+  {
+   "say": "Book Hiring round with fatima.khan@example.com on {W3}, 10 AM, for 60 minutes",
+   "start": "W3T10:00",
+   "guest": "fatima.khan@example.com",
+   "busy": false
+  },
+  {
+   "say": "Mera ek meeting schedule kar do david.thomas@example.com ke saath, {W3} ko 3 PM baje, 30 minutes, title Sprint planning",
+   "start": "W3T15:00",
+   "guest": "david.thomas@example.com",
+   "busy": false
+  },
+  {
+   "say": "pls set up a meeting on {W3} 11:30 AM for 60 mins, title Thesis review, invite arjun.nair@example.com",
+   "start": "W3T11:30",
+   "guest": "arjun.nair@example.com",
+   "busy": false
+  },
+  {
+   "say": "pls set up a meeting on {W4} 10 AM for 30 mins, title Sprint planning, invite suresh.babu@example.com",
+   "start": "W4T10:00",
+   "guest": "suresh.babu@example.com",
+   "busy": false
+  },
+  {
+   "say": "Schedule a 30 minute meeting with karthik.reddy@example.com titled Sprint planning on {W2} at 11 AM",
+   "start": "W2T11:00",
+   "guest": "karthik.reddy@example.com",
+   "busy": true
+  },
+  {
+   "say": "Schedule a 30 minute meeting with fatima.khan@example.com titled Mini Project on {W3} at 2 PM",
+   "start": "W3T14:00",
+   "guest": "fatima.khan@example.com",
+   "busy": true
+  },
+  {
+   "say": "Schedule a 30 minute meeting with meera.joshi@example.com titled Mini Project on {W4} at 11 AM",
+   "start": "W4T11:00",
+   "guest": "meera.joshi@example.com",
+   "busy": true
+  },
+  {
+   "say": "Schedule a 30 minute meeting with fatima.khan@example.com titled Budget review on {W5} at 11 AM",
+   "start": "W5T11:00",
+   "guest": "fatima.khan@example.com",
+   "busy": true
+  },
+  {
+   "say": "Schedule a 30 minute meeting with karthik.reddy@example.com titled Client demo on {W5} at 3 PM",
+   "start": "W5T15:00",
+   "guest": "karthik.reddy@example.com",
+   "busy": true
+  }
+ ],
+ "writing": [
+  {
+   "say": "Send a warm thank-you email to meera.joshi@example.com for mentoring our team on the Kaveri project",
+   "to": "meera.joshi@example.com",
+   "facts": [
+    "thank",
+    "Kaveri"
+   ]
+  },
+  {
+   "say": "Drop a casual mail to ananya.iyer@example.com, tell them the football match is moved to 6 pm",
+   "to": "ananya.iyer@example.com",
+   "facts": [
+    "match|football",
+    "6"
+   ]
+  },
+  {
+   "say": "Write a firm but polite email to david.thomas@example.com: invoice 2218 is 30 days overdue, pay within a week",
+   "to": "david.thomas@example.com",
+   "facts": [
+    "2218",
+    "overdue|past due|outstanding",
+    "week|7 days|seven days"
+   ]
+  },
+  {
+   "say": "Send an apology to ananya.iyer@example.com for missing the 3 pm call today and offer to talk tomorrow",
+   "to": "ananya.iyer@example.com",
+   "facts": [
+    "call|meeting",
+    "tomorrow"
+   ]
+  },
+  {
+   "say": "Send a warm thank-you email to suresh.babu@example.com for mentoring our team on the Kaveri project",
+   "to": "suresh.babu@example.com",
+   "facts": [
+    "thank",
+    "Kaveri"
+   ]
+  },
+  {
+   "say": "Send a professional email to david.thomas@example.com asking for the quotation for 25 laptops",
+   "to": "david.thomas@example.com",
+   "facts": [
+    "quotation|quote",
+    "25|twenty-five"
+   ]
+  },
+  {
+   "say": "Send an apology to rohan.gupta@example.com for missing the 3 pm call today and offer to talk tomorrow",
+   "to": "rohan.gupta@example.com",
+   "facts": [
+    "call|meeting",
+    "tomorrow"
+   ]
+  },
+  {
+   "say": "Email fatima.khan@example.com formally confirming that the inspection is at 10 am on {W2}",
+   "to": "fatima.khan@example.com",
+   "facts": [
+    "inspection",
+    "10"
+   ]
+  },
+  {
+   "say": "Send a friendly email to vikram.rao@example.com inviting them for lunch at Green Leaf on {W2}",
+   "to": "vikram.rao@example.com",
+   "facts": [
+    "lunch",
+    "Green Leaf"
+   ]
+  },
+  {
+   "say": "Send a friendly email to suresh.babu@example.com inviting them for lunch at Green Leaf on {W2}",
+   "to": "suresh.babu@example.com",
+   "facts": [
+    "lunch",
+    "Green Leaf"
+   ]
+  }
+ ]
+}

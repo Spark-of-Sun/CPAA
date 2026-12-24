@@ -207,6 +207,18 @@ class ToolIndex:
         return [n for s, in_name, n in scored if s >= need and (apps is not None or in_name >= 2)][:limit]
 
 
+# "Book Mini Project with a@b.com, 4:30 PM" is a calendar request although it never says "meeting"
+_CLOCK = re.compile(r"\b\d{1,2}([:.]\d\d)?\s*(am|pm|a\.m|p\.m|o'?clock|baje)\b|\b([01]?\d|2[0-3]):[0-5]\d\b")
+_TOGETHER = re.compile(r"\b(with|saath|sath)\b")
+_BOOK = re.compile(r"\b(book|set ?up|arrange|fix|block|call|sync|catch[ -]?up|interview|meet|demo|standup|1:1)\b")
+_NOT_BOOKING = re.compile(r"\b(remind|reminder|yaad|task|to-?do)\b")
+
+
+def is_booking(text: str) -> bool:
+    """A time and someone to share it with"""
+    return bool(_CLOCK.search(text) and (_TOGETHER.search(text) or EMAIL_ADDRESS.search(text)) and not _NOT_BOOKING.search(text))
+
+
 def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
     named = index.named_apps(text)
     apps = set(named)
@@ -223,6 +235,8 @@ def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
     if EMAIL_ADDRESS.search(text) and "GMAIL" in index.by_app and not named and "GOOGLECALENDAR" not in apps \
             and _mentions(["send", "share", "tell", "details", "write"], text):
         apps.add("GMAIL")
+    if not apps and "GOOGLECALENDAR" in index.by_app and is_booking(text) and _BOOK.search(text):
+        apps.add("GOOGLECALENDAR")
     return apps
 
 
@@ -240,6 +254,8 @@ def choose(index: ToolIndex, message: str) -> List[str]:
                 hits = [r for r in rules if _mentions(r[0], text)]
                 if app == "GMAIL" and EMAIL_ADDRESS.search(text) and not any(r[0][0] in ("reply", "forward", "delete", "draft") for r in hits):
                     hits = [ACTION_RULES["GMAIL"][0]]  # an address to write to: "email the plan to bob@x.com"
+                if app == "GOOGLECALENDAR" and is_booking(text) and all(len(r) > 2 for r in hits):
+                    hits = [rules[0]] + hits  # "Meeting with Tara, Monday 3 PM": no action word, but it's a booking
                 names = [n for r in ([r for r in hits if len(r) < 3] or hits) for n in r[1]] or CORE_TOOLS[app]
                 names = [n for n in dict.fromkeys(names) if n in index.tools]
             else:

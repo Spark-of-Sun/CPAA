@@ -12,12 +12,13 @@ import json
 import os
 import re
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from sqlalchemy import delete, func, select
 
+from src.clock import utcnow
 from src.database import async_session
 from src.models.db_models import KnowledgeItem
 from src.services.triggers.crypto import seal, unseal
@@ -97,7 +98,7 @@ async def add_note(user_id: str, space: str, title: str, text: str) -> Dict:
         raise KnowledgeError(f"You can keep at most {MAX_NOTES} notes. Delete one first.")
     parts = _chunks(text)
     model, vectors = await _embed([f"{title}\n{p}" for p in parts])
-    doc_id, now = uuid.uuid4().hex[:16], datetime.utcnow()
+    doc_id, now = uuid.uuid4().hex[:16], utcnow()
     async with async_session() as s:
         s.add_all([KnowledgeItem(user_id=user_id, space=space, doc_id=doc_id, part=n, created_at=now, model=model,
                                  embedding=v, data=seal(json.dumps({"title": title, "text": p})))
@@ -118,7 +119,7 @@ async def index_messages(user_id: str, items: List[Dict]):
                 KnowledgeItem.user_id == user_id, KnowledgeItem.doc_id.in_([i["id"] for i in items])))).scalars())
             s.add_all([KnowledgeItem(
                 user_id=user_id, space="activity", doc_id=i["id"], part=0, model=model, embedding=v,
-                created_at=datetime.utcfromtimestamp(i["ts"]),
+                created_at=datetime.fromtimestamp(i["ts"], timezone.utc).replace(tzinfo=None),
                 data=seal(json.dumps({"title": i["title"], "text": i.get("full") or i["text"], "actor": i["actor"],
                                       "app": i["toolkit"], "url": i.get("url") or ""})))
                 for i, v in zip(items, vectors) if i["id"] not in known])
@@ -146,7 +147,7 @@ async def purge_old():
     async with async_session() as s:
         await s.execute(delete(KnowledgeItem).where(
             KnowledgeItem.space == "activity",
-            KnowledgeItem.created_at < datetime.utcnow() - timedelta(days=ACTIVITY_DAYS)))
+            KnowledgeItem.created_at < utcnow() - timedelta(days=ACTIVITY_DAYS)))
         await s.commit()
 
 

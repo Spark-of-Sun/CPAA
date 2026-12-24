@@ -228,6 +228,8 @@ async def _rate_with_models(prompt: str, n: int) -> Tuple[List[Rating], str]:
             else:
                 await store.set_str(f"rater:cooldown:{model}", "1", COOLDOWN_SECONDS)
                 tlog.warning(f"rater {model}: {type(e).__name__} {msg[:120]}, cooling down {COOLDOWN_SECONDS}s")
+    if not FALLBACK_MODEL:  # TRIGGER_FALLBACK_MODEL= (empty) keeps it free
+        return [], "none"
     try:
         parsed = _parse(await _call_bedrock(FALLBACK_MODEL, prompt), n)
         if parsed:
@@ -301,6 +303,28 @@ def by_keywords(items: List[Dict]) -> List[Dict]:
              "reason": "model unavailable, matched by keywords", "rated_by": "keywords"} for it in items]
 
 
+def _raise_for_task(row: Dict, settings: Dict) -> Dict:
+    """Something the user is asked to do is never less than medium, and work due today or tomorrow gets at least the
+    priority they chose for deadlines. The model finds the task and its date but does not always apply that."""
+    task = row.get("task")
+    if not task:
+        return row
+    floor = "medium"
+    try:
+        zone = ZoneInfo(settings.get("timezone") or "Asia/Kolkata")
+        due = datetime.fromisoformat(str(task.get("due") or "").replace("Z", "+00:00"))
+        day = (due.astimezone(zone) if due.tzinfo else due).date()
+        today = datetime.now(zone).date()
+        if today <= day <= today + timedelta(days=1):
+            chosen = CHOICE_TO_PRIORITY.get(((settings.get("survey") or {}).get("answers") or {}).get("deadline"))
+            floor = max(floor, chosen or floor, key=PRIORITIES.index)
+    except ValueError:
+        pass  # no date, or not a readable one
+    if PRIORITIES.index(row["priority"]) >= PRIORITIES.index(floor):
+        return row
+    return {**row, "priority": floor, "reason": "due today or tomorrow" if floor == "high" else "asks you to do something"}
+
+
 async def rate(items: List[Dict], settings: Dict) -> Optional[List[Dict]]:
     """Rank and classify all items, most important first (one model call for up to PER_CALL items).
     None if no model could answer; the caller tries again later."""
@@ -311,7 +335,7 @@ async def rate(items: List[Dict], settings: Dict) -> Optional[List[Dict]]:
         metrics.RATER_CALLS.labels("ok" if results else "failed").inc()
         if not results:
             return None
-        out += [{**it, **r, "rated_by": model} for it, r in zip(part, results)]
+        out += [{**it, **_raise_for_task(r, settings), "rated_by": model} for it, r in zip(part, results)]
     order = {p: n for n, p in enumerate(PRIORITIES)}
     out.sort(key=lambda it: (-order[it["priority"]], -it["score"]))
     for rank, it in enumerate(out, 1):

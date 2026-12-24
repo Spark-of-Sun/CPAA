@@ -9,9 +9,10 @@ from sqlalchemy import case, select, update
 from sqlalchemy.exc import IntegrityError
 from strands import tool
 
+from src.clock import utcnow
 from src.database import async_session
 from src.models.db_models import ActionItem
-from src.services import audit, conversations, knowledge
+from src.services import audit, conversations, knowledge, web_chats
 from src.services.triggers import store
 from src.services.triggers.log import tlog
 
@@ -67,7 +68,7 @@ def parse_when(value: Optional[str], tz: ZoneInfo) -> tuple:
 def _default_reminder(due: Optional[datetime], has_time: bool, tz: ZoneInfo) -> Optional[datetime]:
     if not due:
         return None
-    now = datetime.utcnow()
+    now = utcnow()
     if has_time:
         at = due - REMIND_BEFORE
         if at <= now:
@@ -129,7 +130,7 @@ async def create(user_id: str, title: str, *, due: Optional[str] = None, remind_
     remind, remind_has_time = parse_when(remind_at, tz)
     if remind and not remind_has_time:
         remind = _utc(datetime.combine(_local(remind, tz).date(), time(DAY_REMINDER_HOUR)), tz)
-    now = datetime.utcnow()
+    now = utcnow()
     if remind and remind < now - timedelta(minutes=5):
         raise TaskError("That reminder time has already passed")
     row = ActionItem(
@@ -160,7 +161,7 @@ async def list_tasks(user_id: str, status: str = "open", when: str = "all", limi
         if when == "no_date":
             q = q.where(due.is_(None))
         elif when == "overdue":
-            q = q.where(due < datetime.utcnow())
+            q = q.where(due < utcnow())
         elif when == "today":
             q = q.where(due >= start, due < tomorrow)
         elif when == "tomorrow":
@@ -200,13 +201,13 @@ async def update_task(user_id: str, task_id: str, changes: Dict[str, Any]) -> Op
             if at and not has_time:
                 at = _utc(datetime.combine(_local(at, tz).date(), time(DAY_REMINDER_HOUR)), tz)
             if at != row.remind_at:
-                if at and at < datetime.utcnow() - timedelta(minutes=5):
+                if at and at < utcnow() - timedelta(minutes=5):
                     raise TaskError("That reminder time has already passed")
                 row.remind_at, row.reminded_at = at, None
         if "status" in changes:
             row.status = _choice(changes["status"], STATUSES, "status")
-            row.completed_at = datetime.utcnow() if row.status == "done" else None
-        row.updated_at = datetime.utcnow()
+            row.completed_at = utcnow() if row.status == "done" else None
+        row.updated_at = utcnow()
         await s.commit()
         return to_dict(row, tz)
 
@@ -371,7 +372,7 @@ class TaskScheduler:
             await asyncio.sleep(SCHEDULER_TICK)
 
     async def _tick(self):
-        now = datetime.utcnow()
+        now = utcnow()
         async with async_session() as s:
             due = (await s.execute(select(ActionItem).where(
                 ActionItem.status == "open", ActionItem.reminded_at.is_(None),
@@ -381,6 +382,7 @@ class TaskScheduler:
         if self._last_purge != now.date():
             await audit.purge_old()
             await conversations.purge_old()
+            await web_chats.purge_old()
             await knowledge.purge_old()
             self._last_purge = now.date()
 
@@ -395,7 +397,7 @@ class TaskScheduler:
             pass
         async with async_session() as s:
             claimed = await s.execute(update(ActionItem).where(
-                ActionItem.id == row.id, ActionItem.reminded_at.is_(None)).values(reminded_at=datetime.utcnow()))
+                ActionItem.id == row.id, ActionItem.reminded_at.is_(None)).values(reminded_at=utcnow()))
             await s.commit()
         if not claimed.rowcount:
             return

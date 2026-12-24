@@ -79,6 +79,14 @@ async def get_items(uid: str, ids: List[str]) -> List[Dict]:
     return [x for x in (crypto.decrypt(v) for v in raw if v) if x]
 
 
+async def save_ratings(uid: str, rated: List[Dict]):
+    """Put the priority on the stored items, for the Alerts page. Items pruned in the meantime stay gone."""
+    for item in await get_items(uid, [i["id"] for i in rated]):
+        rating = next(i for i in rated if i["id"] == item["id"])
+        r = await _r()
+        await r.hset(_k(uid, "data"), item["id"], crypto.encrypt({**item, "priority": rating["priority"], "reason": rating.get("reason", "")}))
+
+
 async def recent(uid: str, toolkits: Optional[List[str]] = None, limit: int = 30) -> List[Dict]:
     """Newest stored items across toolkits (decrypted)."""
     r = await _r()

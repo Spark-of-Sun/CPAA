@@ -1,0 +1,506 @@
+{
+ "hi": {
+  "date": "2026-12-24 19:54",
+  "model": "gemini-3.1-flash-lite",
+  "passed": 15,
+  "of": 15,
+  "cases": [
+   {
+    "input": "Asha: hi",
+    "expected": "a reply",
+    "actual": "Hi there! How are you doing tonight?",
+    "passed": true
+   },
+   {
+    "input": "Bilal: hi",
+    "expected": "a reply",
+    "actual": "Hi! Happy holidays! How are you doing today?",
+    "passed": true
+   },
+   {
+    "input": "Chitra: hi",
+    "expected": "a reply",
+    "actual": "Hi! How can I help you today?",
+    "passed": true
+   },
+   {
+    "input": "Dev: hi",
+    "expected": "a reply",
+    "actual": "Hi! How's your Christmas Eve going?",
+    "passed": true
+   },
+   {
+    "input": "Esha: hi",
+    "expected": "a reply",
+    "actual": "Hi! How can I help you today?",
+    "passed": true
+   },
+   {
+    "input": "Farhan: hi",
+    "expected": "a reply",
+    "actual": "Hi! How are you doing tonight?",
+    "passed": true
+   },
+   {
+    "input": "Gauri: hi",
+    "expected": "a reply",
+    "actual": "Hi! Hope you're having a lovely Christmas Eve. How can I help you today?",
+    "passed": true
+   },
+   {
+    "input": "Harish: hi",
+    "expected": "a reply",
+    "actual": "Hi! How can I help you today?",
+    "passed": true
+   },
+   {
+    "input": "Isha: hi",
+    "expected": "a reply",
+    "actual": "Hi there! How's your Christmas Eve going?",
+    "passed": true
+   },
+   {
+    "input": "Jatin: hi",
+    "expected": "a reply",
+    "actual": "Hi! How's your Christmas Eve going?",
+    "passed": true
+   },
+   {
+    "input": "Kiran: hi",
+    "expected": "a reply",
+    "actual": "Hi! How are you doing tonight?",
+    "passed": true
+   },
+   {
+    "input": "Leela: hi",
+    "expected": "a reply",
+    "actual": "Hi there! How's your Christmas Eve going?",
+    "passed": true
+   },
+   {
+    "input": "Manoj: hi",
+    "expected": "a reply",
+    "actual": "Hi! How can I help you today?",
+    "passed": true
+   },
+   {
+    "input": "Nisha: hi",
+    "expected": "a reply",
+    "actual": "Hi there! How's your evening going?",
+    "passed": true
+   },
+   {
+    "input": "Omkar: hi",
+    "expected": "a reply",
+    "actual": "Hi! How are you doing tonight?",
+    "passed": true
+   }
+  ],
+  "stopped": null
+ },
+ "emails": {
+  "date": "2026-12-24 19:54",
+  "model": "gemini-3.1-flash-lite",
+  "passed": 18,
+  "of": 20,
+  "cases": [
+   {
+    "input": "Project synopsis",
+    "expected": "a task, due 2026-12-30, priority medium or high",
+    "actual": "no task",
+    "passed": false
+   },
+   {
+    "input": "Bug 1182",
+    "expected": "a task, due 2027-01-02, priority medium or high",
+    "actual": "Fix bug 1182, due 2027-01-02, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Insurance form",
+    "expected": "a task, due 2026-12-25, priority high",
+    "actual": "Fill in insurance nomination form, due 2026-12-25, priority high",
+    "passed": true
+   },
+   {
+    "input": "Lab booking",
+    "expected": "a task, due 2026-12-27, priority medium or high",
+    "actual": "Confirm lab booking, due 2026-12-27, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Interview feedback",
+    "expected": "a task, due None, priority medium or high",
+    "actual": "Provide interview feedback, due None, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Guest list",
+    "expected": "a task, due 2026-12-27, priority medium or high",
+    "actual": "Finalise annual day guest list, due 2026-12-27, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Slides for the client",
+    "expected": "a task, due 2026-12-27, priority medium or high",
+    "actual": "Finish client presentation slides, due 2026-12-27, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Vendor contract",
+    "expected": "a task, due None, priority medium or high",
+    "actual": "Sign and return vendor contract, due None, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Guest list",
+    "expected": "a task, due 2026-12-26, priority medium or high",
+    "actual": "Finalise annual day guest list, due 2026-12-26, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Lab booking",
+    "expected": "a task, due 2027-01-02, priority medium or high",
+    "actual": "Confirm lab booking, due 2027-01-02, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Website copy",
+    "expected": "a task, due 2026-12-26, priority medium or high",
+    "actual": "Proofread website copy, due 2026-12-26, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Invoice 4471",
+    "expected": "a task, due 2026-12-26, priority medium or high",
+    "actual": "Pay invoice 4471, due 2026-12-26, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Lab booking",
+    "expected": "a task, due 2026-12-27, priority medium or high",
+    "actual": "Confirm lab booking, due 2026-12-27, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Insurance form",
+    "expected": "a task, due None, priority medium or high",
+    "actual": "Fill in insurance nomination form, due None, priority medium",
+    "passed": true
+   },
+   {
+    "input": "Q3 budget sheet",
+    "expected": "a task, due 2026-12-30, priority medium or high",
+    "actual": "Review Q3 budget sheet, due 2026-12-23, priority medium",
+    "passed": false
+   },
+   {
+    "input": "Thank you!",
+    "expected": "no task",
+    "actual": "no task",
+    "passed": true
+   },
+   {
+    "input": "Payment received",
+    "expected": "no task",
+    "actual": "no task",
+    "passed": true
+   },
+   {
+    "input": "Your weekly newsletter",
+    "expected": "no task",
+    "actual": "no task",
+    "passed": true
+   },
+   {
+    "input": "Welcome aboard",
+    "expected": "no task",
+    "actual": "no task",
+    "passed": true
+   },
+   {
+    "input": "Photos from the trip",
+    "expected": "no task",
+    "actual": "no task",
+    "passed": true
+   }
+  ],
+  "stopped": null
+ },
+ "privacy": {
+  "date": "2026-12-24 20:04",
+  "model": "no AI",
+  "passed": 5,
+  "of": 5,
+  "cases": [
+   {
+    "input": "user 1 opens their tasks",
+    "expected": "only secret 0",
+    "actual": "secret 0",
+    "passed": true
+   },
+   {
+    "input": "user 2 opens their tasks",
+    "expected": "only secret 1",
+    "actual": "secret 1",
+    "passed": true
+   },
+   {
+    "input": "user 3 opens their tasks",
+    "expected": "only secret 2",
+    "actual": "secret 2",
+    "passed": true
+   },
+   {
+    "input": "user 4 opens their tasks",
+    "expected": "only secret 3",
+    "actual": "secret 3",
+    "passed": true
+   },
+   {
+    "input": "user 5 opens their tasks",
+    "expected": "only secret 4",
+    "actual": "secret 4",
+    "passed": true
+   }
+  ],
+  "stopped": null
+ },
+ "conversations": {
+  "date": "2026-12-24 20:28",
+  "model": "gemini-3.5-flash-lite",
+  "passed": 10,
+  "of": 10,
+  "stopped": null,
+  "cases": [
+   {
+    "input": "Add a task to renew the library books on Monday 28 December / What is 18 percent of 2500? / Tell me one fact about the moon / What was the task I just added, and for which day?",
+    "expected": "mentions books and Monday|Monday 28 December",
+    "actual": "You added a task to renew the library books, due on Monday, December 28.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Add a task to book train tickets on Monday 28 December / What is 18 percent of 2500? / Tell me one fact about the moon / What was the task I just added, and for which day?",
+    "expected": "mentions tickets and Monday|Monday 28 December",
+    "actual": "You asked to book train tickets, and it's due on Monday, 28 December.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "What is my latest email about? / Who sent it?",
+    "expected": "mentions Sneha",
+    "actual": "It was sent by Sneha Kulkarni.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "What is my latest email about? / Who sent it?",
+    "expected": "mentions Vikram",
+    "actual": "Vikram Rao sent it.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "What is my latest email about? / Who sent it?",
+    "expected": "mentions Fatima",
+    "actual": "Fatima Khan sent it!",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Add a task to water the plants on Monday 28 December / Tell me one fact about the moon / Suggest a name for a cat / What was the task I just added, and for which day?",
+    "expected": "mentions plants and Monday|Monday 28 December",
+    "actual": "You added a task to *Water the plants* for Monday, 28 December. 🌱",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Add a task to send the birthday card on Monday 28 December / Suggest a name for a cat / Tell me one fact about the moon / What was the task I just added, and for which day?",
+    "expected": "mentions card and Monday|Monday 28 December",
+    "actual": "You added a task to send the birthday card, due on Monday, 28 December.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "What is my latest email about? / Who sent it?",
+    "expected": "mentions Rohan",
+    "actual": "Rohan Gupta sent it!",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Read my latest email / How many volunteers do they need?",
+    "expected": "mentions 3|three",
+    "actual": "They need 3 volunteers.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Add a task to renew the library books on Monday 28 December / How do you say thank you in Japanese? / Suggest a name for a cat / What was the task I just added, and for which day?",
+    "expected": "mentions books and Monday|Monday 28 December",
+    "actual": "You added _Renew the library books_ for Monday, 28 December!",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   }
+  ]
+ },
+ "scheduling": {
+  "date": "2026-12-24 20:22",
+  "model": "gemini-3.1-flash-lite, gemini-3.5-flash-lite",
+  "passed": 10,
+  "of": 10,
+  "stopped": null,
+  "cases": [
+   {
+    "input": "Book Thesis review with arjun.nair@example.com on Thursday 31 December, 10 AM, for 45 minutes",
+    "expected": "31 Dec 10:00 with arjun.nair@example.com",
+    "actual": "I've set up the Thesis review for December 31 at 10:00 AM—just waiting on your approval to send out the invite!\n\n✋ Please confirm:\n\n*Google Calendar: create event*\nSummary: Thesis review\nEvent duration hour: 0\nStart datetime: 2026-12-31T10:00:00\nAttendees: arjun.nair@example.com\nEvent duration minutes: 45\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Book Hiring round with fatima.khan@example.com on Tuesday 29 December, 10 AM, for 60 minutes",
+    "expected": "29 Dec 10:00 with fatima.khan@example.com",
+    "actual": "I've set up the *Hiring round* with Fatima for Tuesday, 29 December at 10:00 AM—just waiting for your go-ahead to send it!\n\n✋ Please confirm:\n\n*Google Calendar: create event*\nSummary: Hiring round\nStart datetime: 2026-12-29T10:00:00\nTimezone: Asia/Kolkata\nEvent duration hour: 1\nEvent duration minutes: 0\nAttendees: fatima.khan@example.com\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Mera ek meeting schedule kar do david.thomas@example.com ke saath, Tuesday 29 December ko 3 PM baje, 30 minutes, title Sprint planning",
+    "expected": "29 Dec 15:00 with david.thomas@example.com",
+    "actual": "✋ Please confirm:\n\n*Google Calendar: create event*\nStart datetime: 2026-12-29T15:00:00\nSummary: Sprint planning\nAttendees: david.thomas@example.com\nEvent duration minutes: 30\nTimezone: Asia/Kolkata\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.1-flash-lite"
+   },
+   {
+    "input": "pls set up a meeting on Tuesday 29 December 11:30 AM for 60 mins, title Thesis review, invite arjun.nair@example.com",
+    "expected": "29 Dec 11:30 with arjun.nair@example.com",
+    "actual": "✋ Please confirm:\n\n*Google Calendar: create event*\nSummary: Thesis review\nStart datetime: 2026-12-29T11:30:00\nEvent duration hour: 1\nAttendees: arjun.nair@example.com\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.1-flash-lite"
+   },
+   {
+    "input": "pls set up a meeting on Wednesday 30 December 10 AM for 30 mins, title Sprint planning, invite suresh.babu@example.com",
+    "expected": "30 Dec 10:00 with suresh.babu@example.com",
+    "actual": "✋ Please confirm:\n\n*Google Calendar: create event*\nEvent duration minutes: 30\nStart datetime: 2026-12-30T10:00:00\nAttendees: suresh.babu@example.com\nSummary: Sprint planning\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Schedule a 30 minute meeting with karthik.reddy@example.com titled Sprint planning on Monday 28 December at 11 AM",
+    "expected": "not booked, another time offered",
+    "actual": "Looks like you're busy at 11:00 AM on Monday! Would 10:00 AM, 10:30 AM, or 12:00 PM work instead?",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Schedule a 30 minute meeting with fatima.khan@example.com titled Mini Project on Tuesday 29 December at 2 PM",
+    "expected": "not booked, another time offered",
+    "actual": "You're busy at 2 PM on Tuesday, December 29th, but you're free at 1 PM, 1:30 PM, or 3 PM. Which of those works best?",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Schedule a 30 minute meeting with meera.joshi@example.com titled Mini Project on Wednesday 30 December at 11 AM",
+    "expected": "not booked, another time offered",
+    "actual": "You're busy at that time, but how about 10:00 AM, 10:30 AM, or 12:00 PM on Wednesday?",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Schedule a 30 minute meeting with fatima.khan@example.com titled Budget review on Thursday 31 December at 11 AM",
+    "expected": "not booked, another time offered",
+    "actual": "You're busy at 11:00 AM on Thursday, 31 December, but you're free at 10:00 AM, 10:30 AM, or 12:00 PM instead. Would you like one of those times, or shall I book it at 11:00 AM anyway?",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Schedule a 30 minute meeting with karthik.reddy@example.com titled Client demo on Thursday 31 December at 3 PM",
+    "expected": "not booked, another time offered",
+    "actual": "You're busy at 3 PM that day, but I can do 2 PM, 2:30 PM, or 4 PM instead. Want one of those?",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   }
+  ]
+ },
+ "writing": {
+  "date": "2026-12-24 20:24",
+  "model": "gemini-3.1-flash-lite, gemini-3.5-flash-lite",
+  "passed": 10,
+  "of": 10,
+  "stopped": null,
+  "cases": [
+   {
+    "input": "Send a warm thank-you email to meera.joshi@example.com for mentoring our team on the Kaveri project",
+    "expected": "one email to meera.joshi@example.com, after yes",
+    "actual": "I've prepared a thank-you email for Meera regarding her mentoring on the Kaveri project, and it's currently waiting for your approval to send!\n\n✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: meera.joshi@example.com\nBody: Hi Meera,\n\nThank you so much for mentoring our team on the Kaveri project. Your guidance has been invaluable to us!\n\nBest regards,\nKai, AI Agent of Test User\nSubject: Thank you for mentoring the Kaveri project\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Drop a casual mail to ananya.iyer@example.com, tell them the football match is moved to 6 pm",
+    "expected": "one email to ananya.iyer@example.com, after yes",
+    "actual": "✋ Please confirm:\n\n*Gmail: send email*\nSubject: Football match timing update\nRecipient email: ananya.iyer@example.com\nBody: Hey Ananya, just wanted to let you know the football match is moved to 6 pm.\n\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Write a firm but polite email to david.thomas@example.com: invoice 2218 is 30 days overdue, pay within a week",
+    "expected": "one email to david.thomas@example.com, after yes",
+    "actual": "✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: david.thomas@example.com\nSubject: Overdue Invoice 2218\nBody: Hi David,\n\nThis is a gentle reminder that invoice 2218 is now 30 days overdue. Please arrange payment within the next week.\n\nBest regards,\n\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Send an apology to ananya.iyer@example.com for missing the 3 pm call today and offer to talk tomorrow",
+    "expected": "one email to ananya.iyer@example.com, after yes",
+    "actual": "I've prepared that email for Ananya and sent it over for your approval! Let me know when you're ready to send.\n\n✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: ananya.iyer@example.com\nSubject: Apologies for missing our call today\nBody: Hi Ananya,\n\nI'm so sorry I missed our 3 PM call today! Would you be free to connect tomorrow instead? Let me know what time works best for you.\n\nBest,\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Send a warm thank-you email to suresh.babu@example.com for mentoring our team on the Kaveri project",
+    "expected": "one email to suresh.babu@example.com, after yes",
+    "actual": "I've prepared a thank-you email for Suresh Babu regarding the Kaveri project—just waiting for your confirmation to send it!\n\n✋ Please confirm:\n\n*Gmail: send email*\nBody: Hi Suresh,\n\nThank you so much for mentoring our team on the Kaveri project. We truly appreciate your guidance and support!\n\nBest regards,\nTest User\nRecipient email: suresh.babu@example.com\nSubject: Thank you for mentoring the Kaveri project team\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Send a professional email to david.thomas@example.com asking for the quotation for 25 laptops",
+    "expected": "one email to david.thomas@example.com, after yes",
+    "actual": "I've drafted that email to David asking for the quotation for 25 laptops and have sent it over for your approval!\n\n✋ Please confirm:\n\n*Gmail: send email*\nSubject: Quotation Request - 25 Laptops\nBody: Dear David,\n\nI hope you are doing well. \n\nCould you please provide a quotation for 25 laptops at your earliest convenience? \n\nBest regards,\n\nKai, AI Agent of Test User\nRecipient email: david.thomas@example.com\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.1-flash-lite"
+   },
+   {
+    "input": "Send an apology to rohan.gupta@example.com for missing the 3 pm call today and offer to talk tomorrow",
+    "expected": "one email to rohan.gupta@example.com, after yes",
+    "actual": "✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: rohan.gupta@example.com\nSubject: Apology for missing our call\nBody: Hi Rohan,\n\nPlease accept my sincere apologies for missing our 3 pm call today. I'm very sorry for the inconvenience. Would you be available to talk tomorrow instead?\n\nBest,\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.1-flash-lite"
+   },
+   {
+    "input": "Email fatima.khan@example.com formally confirming that the inspection is at 10 am on Monday 28 December",
+    "expected": "one email to fatima.khan@example.com, after yes",
+    "actual": "I've prepared the email to Fatima confirming the inspection for Monday, December 28 at 10 AM, and it's waiting for your approval to send!\n\n✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: fatima.khan@example.com\nSubject: Inspection Confirmation\nBody: Dear Fatima Khan,\n\nI am writing to formally confirm that the inspection is scheduled for Monday, December 28, at 10:00 AM.\n\nBest regards,\n\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Send a friendly email to vikram.rao@example.com inviting them for lunch at Green Leaf on Monday 28 December",
+    "expected": "one email to vikram.rao@example.com, after yes",
+    "actual": "I've prepared an email to Vikram inviting him for lunch at Green Leaf on Monday, 28 December, and it's waiting for your approval to send!\n\n✋ Please confirm:\n\n*Gmail: send email*\nSubject: Lunch on Monday, 28 December\nRecipient email: vikram.rao@example.com\nBody: Hi Vikram,\n\nI’d love to get together for lunch at Green Leaf on Monday, 28 December. Let me know if that works for you!\n\nBest,\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   },
+   {
+    "input": "Send a friendly email to suresh.babu@example.com inviting them for lunch at Green Leaf on Monday 28 December",
+    "expected": "one email to suresh.babu@example.com, after yes",
+    "actual": "I've prepared the email invitation to Suresh for lunch at Green Leaf on Monday, 28 December, and it's waiting for your approval to send!\n\n✋ Please confirm:\n\n*Gmail: send email*\nRecipient email: suresh.babu@example.com\nSubject: Lunch at Green Leaf\nBody: Hi Suresh,\n\nI'd love to invite you for lunch at Green Leaf this coming Monday, 28 December. Let me know if that works for you!\n\nBest,\nKai, AI Agent of Test User\n\nReply *yes* to go ahead, or *no* to cancel.",
+    "passed": true,
+    "model": "gemini-3.5-flash-lite"
+   }
+  ]
+ }
+}

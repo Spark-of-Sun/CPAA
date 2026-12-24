@@ -1,8 +1,10 @@
 """Structured logs for ELK: every console line and request also goes to logs/app.jsonl.
 
 One JSON object per line: time, level, logger, message, plus fields for requests. Turn off
-with LOG_JSON=off. Message text and full phone numbers are never printed by the app.
+with LOG_JSON=off. On the console, requests that worked are summed up once a minute, and
+changes and failures get a line each; LOG_REQUESTS=on shows every request instead. Message text and full phone numbers are never printed by the app.
 """
+import asyncio
 import json
 import logging
 import os
@@ -17,6 +19,7 @@ _console = logging.getLogger("cpaa.console")
 _requests = logging.getLogger("cpaa.request")
 _FIELDS = ("request_id", "method", "route", "status", "ms")
 _QUIET = ("/health", "/metrics")
+_POLLED = ("GET", "/chats/{chat_id}")  # an open chat asks every 2 seconds
 
 
 class JsonFormatter(logging.Formatter):
@@ -50,7 +53,58 @@ class _Tee:
         return getattr(self._stream, name)
 
 
+class _Console:
+    """Requests on the console: failures and changes at once, everything else as one line a minute."""
+
+    def __init__(self):
+        self.on = False
+        self.reads = self.changes = self.signed_out = self.bad = 0
+
+    def add(self, method: str, route: str, status: int, ms: int):
+        if not self.on:
+            return
+        if not (self.reads or self.changes or self.signed_out or self.bad):
+            asyncio.get_running_loop().call_later(60, self.sum_up)
+        if status == 401:  # a visitor who isn't signed in; normal
+            self.signed_out += 1
+        elif status >= 400:
+            self.bad += 1
+            self._print(f"BAD       {method} {route} -> {status} ({ms} ms)")
+        elif method in ("GET", "HEAD", "OPTIONS"):
+            self.reads += 1
+        else:
+            self.changes += 1
+            self._print(f"OK        {method} {route} -> {status} ({ms} ms)")
+
+    def sum_up(self):
+        parts = [f"{self.reads} page request{'' if self.reads == 1 else 's'} worked", f"{self.changes} change{'' if self.changes == 1 else 's'}" if self.changes else "",
+                 f"{self.signed_out} not signed in" if self.signed_out else "", f"{self.bad} failed, see BAD above" if self.bad else ""]
+        self._print(("PROBLEMS  " if self.bad else "ALL GOOD  ") + "last minute: " + ", ".join(p for p in parts if p))
+        self.reads = self.changes = self.signed_out = self.bad = 0
+
+    @staticmethod
+    def _print(line: str):
+        out = getattr(sys.stdout, "_stream", sys.stdout)  # past _Tee: app.jsonl already has the request
+        out.write(line + "\n")
+        out.flush()
+
+
+_summary = _Console()
+
+
+def _route(scope) -> str:
+    """The path with ids taken out: /chats/{chat_id}"""
+    parts, params = scope["path"].split("/"), {str(v): k for k, v in (scope.get("path_params") or {}).items()}
+    if scope.get("route"):
+        return "/".join(f"{{{params[s]}}}" if s in params else s for s in parts)
+    # Refused before a route was chosen: keep plain words only
+    return "/".join(s if re.fullmatch(r"[a-z_-]{0,30}", s) else "{id}" for s in parts)
+
+
 def setup():
+    if os.getenv("LOG_REQUESTS", "off").strip().lower() != "on":
+        logging.getLogger("uvicorn.access").addFilter(lambda record: False)
+        _summary.on = True
     if os.getenv("LOG_JSON", "on").strip().lower() == "off" or _console.handlers:
         return
     folder = os.getenv("TRIGGER_LOG_DIR", "logs")
@@ -87,10 +141,12 @@ class RequestLogMiddleware:
         try:
             await self.app(scope, receive, wrapped)
         finally:
-            route = getattr(scope.get("route"), "path", None) or "(no route)"
-            _requests.log(logging.ERROR if status >= 500 else logging.INFO, f"{scope['method']} {route} {status}", extra={
-                "request_id": request_id, "method": scope["method"], "route": route, "status": status,
-                "ms": round((time.perf_counter() - started) * 1000)})
+            route = "(no route)" if status == 404 and not scope.get("route") else _route(scope)
+            ms = round((time.perf_counter() - started) * 1000)
+            _summary.add(scope["method"], route, status, ms)
+            if status >= 400 or (scope["method"], route) != _POLLED:
+                _requests.log(logging.ERROR if status >= 500 else logging.INFO, f"{scope['method']} {route} {status}", extra={
+                    "request_id": request_id, "method": scope["method"], "route": route, "status": status, "ms": ms})
 
 
 class StripPrefixMiddleware:
