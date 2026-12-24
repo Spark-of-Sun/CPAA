@@ -1,16 +1,14 @@
-"""Chooses the few tools a message needs, however many apps are connected.
+"""Gives the model its tools. The model decides what to use, not this file.
 
   1. Only apps this user has connected are considered.
-  2. Apps: named in the message ("jira"), implied by a keyword ("email" -> Gmail), or, if
-     neither, the best match among all connected tools.
-  3. Tools inside those apps: hand-written rules for the common apps, search ranking for the
-     rest. At most MAX_TOOLS and TOOL_TOKENS per call.
-  4. Follow-ups ("yes, make it 4pm") name no app: the tools used last time come along.
-  5. find_tools is always there. The model calls it when something is missing, and the best
-     matches among all the user's tools become callable on its next step.
+  2. The message sets how much is loaded at the start: little for a simple question, more for
+     each app it involves (tool_budget). The tools that fit it best go first.
+  3. The model knows what else there is, and find_tools loads any of it, as often as it wants.
 
-TOOL_ROUTING=off sends every tool (debugging only).
+TOOL_ROUTING=strict goes back to a few tools picked by the words in the message (cheapest);
+off sends every tool in full. Specialists (AGENT_MODE=multi) always get a few picked tools.
 """
+import difflib
 import json
 import math
 import os
@@ -23,11 +21,12 @@ from strands import ToolContext, tool
 
 from src.services.action_guard import title_of
 
-MAX_TOOLS = int(os.getenv("MAX_TOOLS_PER_CALL", "16"))
-TOOL_TOKENS = int(os.getenv("MAX_TOOL_TOKENS", "10000"))
-FIND_TOOLS_LIMIT = 8
-MAX_APPS = 4
-STICKY_SECONDS = 10 * 60
+MAX_TOOLS = int(os.getenv("KAI_MAX_TOOLS", "30"))
+TOOL_TOKENS = int(os.getenv("KAI_MAX_TOOL_TOKENS", "6000"))  # for the tools alone; everything else is 5,000 to 7,000 a step
+FIND_TOOLS_LIMIT = 6  # at a time
+MAX_APPS = 20
+LISTED_NAMES = 300  # tools named in the prompt, for find_tools to load
+STICKY_SECONDS = 30 * 60  # as long as Ergo keeps its cache
 MIN_IMPLIED_SCORE = 2.0  # how well a message must match a tool when it names no app
 
 # Words that mean an app without naming it. "email" also matches "emails".
@@ -101,6 +100,21 @@ _AMBIGUOUS_NAMES = {"box", "front", "close", "reply", "linear", "notion", "disco
 _NAME_CUES = re.compile(r"\b(in|on|to|from|via|using|with|into|my|the|check|open)\s+$")
 
 _last_used: Dict[str, tuple] = {}  # user -> (time, [tool names])
+_offered: Dict[str, tuple] = {}    # user -> (time, [names of the tools the model had]), latest first
+MAX_CARRIED = 8
+
+_KNOWN_WORDS = {w for words in TOOLKIT_KEYWORDS.values() for w in words if len(w) >= 6 and w.isalpha()}
+
+
+def fix_typos(text: str) -> str:
+    """"calender" -> "calendar": a slip in a word that decides which tools are loaded"""
+    def fix(m):
+        word = m.group(0)
+        if word in _KNOWN_WORDS or word.rstrip("s") in _KNOWN_WORDS:
+            return word
+        close = difflib.get_close_matches(word, _KNOWN_WORDS, 1, 0.85)
+        return close[0] if close else word
+    return re.sub(r"[a-z]{6,}", fix, text)
 
 
 def _name(t) -> str:
@@ -225,6 +239,7 @@ def is_booking(text: str) -> bool:
 
 
 def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
+    text = fix_typos(text)
     named = index.named_apps(text)
     apps = set(named)
     for app, words in TOOLKIT_KEYWORDS.items():
@@ -252,7 +267,7 @@ def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
 
 def choose(index: ToolIndex, message: str) -> List[str]:
     """Names of the tools for this message, best first, within the limits."""
-    text = (message or "").lower()
+    text = fix_typos((message or "").lower())
     apps = relevant_apps(index, text)
     if not apps:
         picked = index.rank(text, None, 4, need=MIN_IMPLIED_SCORE)
@@ -273,6 +288,7 @@ def choose(index: ToolIndex, message: str) -> List[str]:
                     elif EMAIL_ADDRESS.search(text) and _ADD_PERSON.search(text) and not _CLOCK.search(text) and not _mentions(["new", "create", "schedule"], text):
                         hits = [change]
                 names = [n for r in ([r for r in hits if len(r) < 3] or hits) for n in r[1]] or CORE_TOOLS[app]
+                names += CORE_TOOLS.get(app, [])  # whatever is asked, it can look things up first
                 names = [n for n in dict.fromkeys(names) if n in index.tools]
             else:
                 names = index.rank(text, {app}, 4) or index.rank("list get find", {app}, 2)
@@ -287,6 +303,36 @@ def choose(index: ToolIndex, message: str) -> List[str]:
         out.append(n)
         used += cost
     return out
+
+
+def usual_tools(index: ToolIndex, app: str) -> List[str]:
+    """An app's everyday tools: from the rules above, or for other apps the plainest ones for looking up, making and changing things"""
+    names = [n for rule in ACTION_RULES.get(app, []) for n in rule[1]] + CORE_TOOLS.get(app, [])
+    names = [n for n in dict.fromkeys(names) if n in index.tools]
+    return names or index.rank("list get find search create send update delete", {app}, 10) or sorted(index.by_app.get(app, []), key=len)[:10]
+
+
+def tool_budget(asked: int) -> int:
+    """Tokens for tools at the start, by how many apps the message involves"""
+    return min(TOOL_TOKENS, (1500, 3500, 5000)[asked] if asked < 3 else TOOL_TOKENS)
+
+
+def loadable(index: ToolIndex, loaded: Iterable[str], message: str = "") -> str:
+    """The names of all the user's other tools, so the model knows what find_tools can load. If there are very many,
+    the apps in the message go first and the rest are only counted."""
+    asked = relevant_apps(index, message.lower())
+    have, lines, left = set(loaded), [], LISTED_NAMES
+    many = len(index.tools) - len(have) > LISTED_NAMES  # otherwise always the same order, so it can be cached
+    for app, names in sorted(index.by_app.items(), key=lambda a: (many and a[0] not in asked, a[0])):
+        rest = sorted(n for n in names if n not in have)
+        if app == "COMPOSIO" or not rest:
+            continue
+        shown = rest[:left]
+        left -= len(shown)
+        more = len(rest) - len(shown)
+        lines.append(f"- {', '.join(shown)}{f', and {more} more: search for them in words' if more and shown else ''}" if shown
+                     else f"- {app}: {more} tools, search for them in words")
+    return "\n".join(lines)
 
 
 def abilities(index: ToolIndex, local: Iterable = (), per_app: int = 25) -> str:
@@ -333,13 +379,22 @@ def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None
     apps = sorted(a.replace("_", " ").title() for a in index.names)
     listing = ", ".join(apps[:40]) + (f" and {len(apps) - 40} more" if len(apps) > 40 else "") or "none"
 
-    @tool(context=True, description=f"Only if none of your tools fits: load others. Connected apps: {listing}. Also: tasks, chat history, "
-                                    "knowledge, availability. Then call what it returns.")
+    @tool(context=True, description=f"Load more tools, as many and as often as the job needs. Connected apps: {listing}. "
+                                    "Give exact names from the list in your instructions, or say what you want to do. Then call what it returns.")
     def find_tools(query: str, tool_context: ToolContext) -> str:
         """
         Args:
-            query: App and action in a few words, e.g. "slack send message".
+            query: One or more exact tool names separated by commas, or the app and action in a few words, e.g. "slack send message".
         """
+        registry = tool_context.agent.tool_registry
+        exact = [n for n in dict.fromkeys(re.findall(r"[A-Za-z0-9_]+", query.upper())) if n in index.tools]
+        if exact:
+            for n in exact[:FIND_TOOLS_LIMIT]:
+                if n not in registry.registry:
+                    registry.register_tool(index.tools[n])
+            print(f"find_tools -> {exact[:FIND_TOOLS_LIMIT]}")
+            rules = {(hints or {}).get(index.app.get(n)) for n in exact} - {None}
+            return "\n".join(["Loaded: " + ", ".join(exact[:FIND_TOOLS_LIMIT]), *sorted(rules)])
         text = query.lower()
         found = [t for n, t in (local or {}).items() if set(_words(n.replace("_", " "))) & set(_words(text))]
         apps_named = relevant_apps(index, text)
@@ -349,9 +404,8 @@ def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None
         if not found:
             return ("That app can't do this." if apps_named else "Nothing found. The app may not be connected yet: "
                     "load connect_app to connect it.")
-        registry = tool_context.agent.tool_registry
-        if _name(found[0]) in registry.registry:  # it was there all along: don't add more
-            return f"You already have {_name(found[0])}. Call it now."
+        if all(_name(t) in registry.registry for t in found):
+            return f"You already have {', '.join(_name(t) for t in found)}."
         for t in found:
             if _name(t) not in registry.registry:
                 registry.register_tool(t)
@@ -362,19 +416,65 @@ def make_find_tools(user_id: str, index: ToolIndex, local: Optional[Dict] = None
     return find_tools
 
 
+def names_first(picked: List[str], carried: List[str]) -> List[str]:
+    """The tools for this message, then those of the last ones"""
+    return picked + [n for n in carried if n not in picked]
+
+
 def select_tools(user_id: str, message: str, index: ToolIndex, only: Optional[Set[str]] = None,
-                 local: Optional[Dict] = None, hints: Optional[Dict[str, str]] = None) -> list:
-    """The app tools for one agent call, plus find_tools. `only`: restrict to these apps (specialists)."""
-    if os.getenv("TOOL_ROUTING", "on").strip().lower() == "off":
+                 local: Optional[Dict] = None, hints: Optional[Dict[str, str]] = None, follow_up: bool = False) -> list:
+    """The app tools for one agent call, plus find_tools. `only`: restrict to these apps (specialists).
+    `follow_up`: keep the tools of the last few messages too, so "ok, get it from there" can still be acted on."""
+    routing = os.getenv("TOOL_ROUTING", "on").strip().lower()
+    if routing == "off":
         return [t for n, t in index.tools.items() if not only or index.app[n] in only]
     names = choose(index, message)
+    if only is None and routing != "strict":
+        # This is only the start: the model can load any other tool itself.
+        asked = relevant_apps(index, message.lower())
+        when, before = _offered.get(user_id, (0, []))
+        carried = before if follow_up and time.time() - when < STICKY_SECONDS else []
+        turns = [usual_tools(index, a) for a in sorted(asked)]  # one from each app in turn
+        usual = [l[i] for i in range(max(map(len, turns), default=0)) for l in turns if i < len(l)]
+        lookups = [n for a in sorted(index.by_app) for n in CORE_TOOLS.get(a, [])[:1]] if not asked else []
+        room = tool_budget(max(len(asked), len({index.app[n] for n in carried if n in index.tools})))
+        names, used = [], 0
+        picked = choose(index, message)
+        carried = [n for n in carried if n in index.tools]
+        if carried and set(picked) <= set(carried):
+            picked, usual, lookups, room = carried, [], [], TOOL_TOKENS  # exactly the last set does: the model has it cached
+        for n in dict.fromkeys(names_first(picked, carried) + usual + lookups):
+            if n not in index.tools:
+                continue
+            cost = tokens_of(index.tools[n])
+            if len(names) < MAX_TOOLS and (used + cost <= room or not names):
+                names.append(n)
+                used += cost
+        if names:
+            _offered[user_id] = (time.time(), list(names))
+        names.sort()  # the same order every time lets providers reuse what they have already read
+        print(f"{len(names)}/{len(index.tools)} app tools ready, about {used:,} tokens; the rest can be loaded")
+        return [index.tools[n] for n in names] + [make_find_tools(user_id, index, local, hints)]
     if only is not None:
         names = [n for n in names if index.app[n] in only] or index.rank(message, only, 4) \
             or [n for a in sorted(only) for n in CORE_TOOLS.get(a, []) if n in index.tools][:3]
     if not names:
         names = [n for n in last_used(user_id) if n in index.tools and (not only or index.app[n] in only)]
+    certain = bool(names) and is_certain(index, message)
+    if follow_up:
+        when, before = _offered.get(user_id, (0, []))
+        carried = [n for n in before if n in index.tools and n not in names] if time.time() - when < STICKY_SECONDS else []
+        room = TOOL_TOKENS - sum(tokens_of(index.tools[n]) for n in names)
+        for n in carried[:MAX_CARRIED]:
+            room -= tokens_of(index.tools[n])
+            if room < 0 or len(names) >= MAX_TOOLS:
+                break
+            names = names + [n]
+            certain = False
+        if names:
+            _offered[user_id] = (time.time(), names)
     chosen = [index.tools[n] for n in names]
     print(f"{len(chosen)}/{len(index.tools)} app tools, about {sum(map(tokens_of, chosen)):,} tokens: {', '.join(names) or 'none'}")
-    if names and is_certain(index, message):
+    if certain:
         return chosen
     return chosen + [make_find_tools(user_id, index, local, hints)]

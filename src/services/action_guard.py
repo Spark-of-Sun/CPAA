@@ -23,7 +23,8 @@ from strands.tools.tools import PythonAgentTool
 
 from src.services import availability, metrics
 from src.services.redis_client import redis_client
-from src.services.token_saver import compact_result
+from src.clock import in_words
+from src.services.token_saver import compact_result, local_times, plain_email
 from src.services.triggers import crypto
 
 PENDING_TTL = 15 * 60
@@ -175,17 +176,35 @@ def is_internal(text: str) -> bool:
     return any(k in text for k in ("HELD FOR APPROVAL", "WRONG FORMAT:", "NOT BOOKED:", "ALREADY DONE:"))
 
 
+_EMAIL_TEXT = {"subject", "body", "message_body", "comment"}
 _LOOSE_TIME = re.compile(r"^\s*(\d{4}-\d\d-\d\dT[\d:.]*\d(?:Z|[+-]\d\d:?\d\d)?)[\s,;.]+$")  # a time with stray punctuation after it
 _UTC_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|\+00:?00)")
 
 
-def mixed_zones(args: Dict) -> List[str]:
-    """Times marked as UTC next to another time zone: "5 pm" would be booked hours off, and it can't be told which was meant."""
-    zone = next((v for k, v in args.items() if re.sub(r"[^a-z]", "", k.lower()) == "timezone" and isinstance(v, str)), "")
-    if "/" not in zone or zone.lower() in ("etc/utc", "etc/gmt", "etc/uct"):
-        return []
-    return [f"{k} is marked as UTC but the time zone is {zone}: give the local time there, without Z or an offset"
-            for k, v in args.items() if isinstance(v, str) and _UTC_TIME.fullmatch(v)]
+def utc_times(args: Dict, tz) -> List[str]:
+    """What marks a time as UTC, or the time zone itself: "5 pm" would be booked hours off, and it can't be told which was meant."""
+    if not datetime.now(tz).utcoffset():
+        return []  # the user's own time is UTC
+    out = []
+    for k, v in args.items():
+        if isinstance(v, str) and _UTC_TIME.fullmatch(v):
+            out.append(f"{k} is in UTC: give the user's local time, without Z or an offset")
+        elif isinstance(v, str) and re.sub(r"[^a-z]", "", k.lower()) == "timezone" and v.lower() in ("utc", "gmt", "etc/utc", "etc/gmt", "z"):
+            out.append(f"{k} must be {tz.key}, the user's time zone")
+    return out
+
+
+def local_search(args: Dict, tz) -> Dict:
+    """Searches for "from now" or "that day" get the user's own time zone. Models often mark their local clock or
+    midnight as UTC, which would leave out events. A time that was really converted to UTC stays as it is."""
+    now, out = datetime.now(tz), dict(args)
+    for k, v in args.items():
+        if not (isinstance(v, str) and _UTC_TIME.fullmatch(v)):
+            continue
+        clock = datetime.fromisoformat(v).replace(tzinfo=tz)
+        if (clock.hour, clock.minute) in ((0, 0), (23, 59)) or abs((clock - now).total_seconds()) <= 600:
+            out[k] = clock.isoformat(timespec="seconds")
+    return out
 
 
 def is_read_only(name: str, args: Any = None) -> bool:
@@ -333,6 +352,9 @@ class ActionGuard:
         self._told: Dict[str, float] = {}  # clashes the user already knows about
         self._wrote = False
         self.changed = False  # something was done that must not be repeated by running the turn again
+        self._zone_asked: set = set()
+        self.timing: Dict[str, float] = {}
+        self.cache_apart = False
         self.names: Dict[str, str] = {}  # id -> name, from what was looked up in this turn
         self.held: List[Dict] = []     # {"tool", "mcp_name", "args"}
         self.actions: List[Dict] = []  # {"tool", "outcome"} for the audit log
@@ -347,15 +369,24 @@ class ActionGuard:
                 self.usage[k] = self.usage.get(k, 0) + v
         self.usage["runs"] = self.usage.get("runs", 0) + 1
 
+    def add_time(self, seconds: float, tools: float, calls: int):
+        """One agent run: its length, how much of that was spent in tools, and how often the model was asked"""
+        tools = min(tools, seconds)
+        for k, v in (("model", seconds - tools), ("tools", tools), ("calls", calls)):
+            self.timing[k] = self.timing.get(k, 0) + v
+
     def report_usage(self):
         u = self.usage
         if not u.get("inputTokens"):
             return
         cached = u.get("cacheReadInputTokens", 0)
+        if self.cache_apart:  # Bedrock counts cached tokens separately; the others include them
+            u["inputTokens"] += cached + u.get("cacheWriteInputTokens", 0)
         for kind, n in (("input", u["inputTokens"]), ("output", u.get("outputTokens", 0)), ("cached", cached)):
             metrics.TOKENS.labels(kind).inc(n)
         metrics.TOKENS_PER_REPLY.observe(u["inputTokens"])
-        print(f"{u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else ""))
+        print(f"{u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else "")
+              + (f", {u['cacheWriteInputTokens']:,} saved to cache" if u.get("cacheWriteInputTokens") else ""))
 
     def _before(self, event: BeforeToolCallEvent):
         if self.stop.pressed.is_set():
@@ -372,12 +403,17 @@ class ActionGuard:
             if wrong:
                 event.cancel_tool = f"WRONG FORMAT: {'; '.join(wrong)}. Nothing was done. Call this tool again with that corrected."
                 return
+            if name.startswith(("GMAIL_", "OUTLOOK_")) and not args.get("is_html"):
+                args = {k: plain_email(v) if k in _EMAIL_TEXT and isinstance(v, str) else v for k, v in args.items()}
             event.tool_use["input"] = args
         if is_read_only(name, args):
+            if name not in LOCAL_TOOLS:
+                args = event.tool_use["input"] = local_search(args, self.tz)
             self._from_cache(event, name, args)
             return
-        mixed = mixed_zones(args) if name not in LOCAL_TOOLS else []
+        mixed = utc_times(args, self.tz) if name not in LOCAL_TOOLS and name not in self._zone_asked else []
         if mixed:
+            self._zone_asked.add(name)  # once: a tool that only takes UTC must still be usable
             event.cancel_tool = f"WRONG FORMAT: {'; '.join(mixed)}. Nothing was done. Call this tool again with that corrected."
             return
         if any(d["tool"] == name and _target(d["args"]) == _target(args) for d in self.already_done):
@@ -403,7 +439,7 @@ class ActionGuard:
             return
         args = _fix_newlines(args)
         event.cancel_tool = HELD_MESSAGE
-        entry = {"tool": name, "args": args, "note": note,
+        entry = {"tool": name, "args": args, "note": note, "tz": self.tz.key,
                  "mcp_name": getattr(getattr(event.selected_tool, "mcp_tool", None), "name", name)}
         about = list(dict.fromkeys(self.names[str(v)] for v in args.values() if isinstance(v, (str, int)) and str(v) in self.names))
         if about:
@@ -432,6 +468,9 @@ class ActionGuard:
         except ValueError:
             pass
         event.result = compact_result(event.result)
+        for block in event.result["content"]:
+            if isinstance(block, dict) and block.get("text"):
+                block["text"] = local_times(block["text"], self.tz)
         metrics.TOOL_CALLS.labels(name.split("_")[0].lower(), "failed" if failed else "success").inc()
         if is_read_only(name, args):
             if event.tool_use.get("toolUseId") in self._cached:
@@ -569,17 +608,16 @@ def _in_order(args: Dict) -> List[tuple]:
     return sorted(args.items(), key=lambda kv: place(kv[0]))
 
 
-def _show(value: Any) -> str:
+def _show(value: Any, tz: str = "") -> str:
     if isinstance(value, str) and _LOCAL_TIME.fullmatch(value):
         try:
-            when = datetime.fromisoformat(value)
-            return f"{when.strftime('%a')}, {when.day} {when.strftime('%b %Y')}, {when.strftime('%I:%M %p').lstrip('0')}"
+            return in_words(datetime.fromisoformat(value), None)
         except ValueError:
             return value
-    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.0+)?)?(Z|[+-]\d\d:\d\d)", value):  # the offset is shown: it may not be the user's
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.0+)?)?(Z|[+-]\d\d:\d\d)", value):
         try:
             when = datetime.fromisoformat(value)
-            return f"{_show(when.strftime('%Y-%m-%dT%H:%M:%S'))} ({when.tzname()})"
+            return in_words(when, ZoneInfo(tz)) if tz else f"{in_words(when.replace(tzinfo=None), None)} ({when.tzname()})"
         except ValueError:
             return value
     if isinstance(value, bool):
@@ -600,7 +638,7 @@ def render(held: List[Dict]) -> str:
         for k, v in _in_order(h["args"]):
             if v in (None, "", [], {}) or (k, v) in (("user_id", "me"), ("calendar_id", "primary"), ("is_html", False), ("supportsAllDrives", True)):
                 continue
-            label, text = _LABELS.get(k) or " ".join(k.replace("_", " ").split()).capitalize(), _show(v)
+            label, text = _LABELS.get(k) or " ".join(k.replace("_", " ").split()).capitalize(), _show(v, h.get("tz") or "")
             lines.append(f"\n{label}:\n{text}" if k in _LAST and (len(text) > 60 or "\n" in text) else f"{label}: {text}")
         if h.get("note"):
             lines.append(f"⚠️ {h['note'][0].upper()}{h['note'][1:]}")

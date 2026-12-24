@@ -63,9 +63,9 @@ def default_settings(phone: Optional[str] = None) -> Dict:
 
 async def _db_load(uid: str) -> Optional[Tuple[str, Dict]]:
     from sqlalchemy import select
-    from src.database import async_session
+    from src.database import read_session
     from src.models.db_models import UserTriggerSettings
-    async with async_session() as s:
+    async with read_session() as s:
         row = (await s.execute(select(UserTriggerSettings).where(UserTriggerSettings.user_id == uid))).scalar_one_or_none()
         return (row.tier, row.settings or {}) if row else None
 
@@ -73,9 +73,9 @@ async def _db_load(uid: str) -> Optional[Tuple[str, Dict]]:
 async def enabled_users() -> list:
     """Users with alerts on for at least one app, from the database"""
     from sqlalchemy import select
-    from src.database import async_session
+    from src.database import read_session
     from src.models.db_models import UserTriggerSettings
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(select(UserTriggerSettings.user_id, UserTriggerSettings.settings))).all()
     return [u for u, doc in rows if any(t.get("enabled") for t in ((doc or {}).get("toolkits") or {}).values())]
 

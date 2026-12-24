@@ -14,7 +14,7 @@ LOG_DIR = os.getenv("TRIGGER_LOG_DIR", "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 
 tlog = logging.getLogger("cpaa.triggers")
-if not tlog.handlers:
+if not any(str(getattr(h, "baseFilename", "")).endswith("triggers.log") for h in tlog.handlers):  # app.jsonl may be there already
     tlog.setLevel(logging.DEBUG if os.getenv("TRIGGER_LOG_LEVEL", "").upper() == "DEBUG" else logging.INFO)
     _h = RotatingFileHandler(os.path.join(LOG_DIR, "triggers.log"), maxBytes=5_000_000, backupCount=3)
     _h.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s"))

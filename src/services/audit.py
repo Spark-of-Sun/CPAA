@@ -6,7 +6,7 @@ from sqlalchemy import delete, select
 
 from src.clock import utcnow
 from src.config import settings
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import AuditLog
 
 
@@ -27,7 +27,7 @@ async def list_for(user_id: str, limit: int = 50, before_id: Optional[int] = Non
     q = select(AuditLog).where(AuditLog.user_id == user_id)
     if before_id:
         q = q.where(AuditLog.id < before_id)
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(q.order_by(AuditLog.id.desc()).limit(limit))).scalars().all()
     return [{"id": r.id, "action": r.action, "target": r.target, "outcome": r.outcome,
              "created_at": r.created_at.isoformat() + "Z"} for r in rows]
