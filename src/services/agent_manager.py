@@ -750,12 +750,12 @@ class AgentManager:
             reply, ok = await self._agent_turn(user_id, message, extra, guard, turn_note, chat_id)
             if stop.pressed.is_set():
                 return stop.text(), True
-            if ok and not (guard.held or guard.actions or guard.changed or waiting) and action_guard.claims_held(reply):
+            if ok and not (guard.held or guard.actions or guard.changed or waiting) and action_guard.claims_held(reply, message):
                 print("reply claims an action was prepared, but no tool was called; trying once more")
                 reply, ok = await self._agent_turn(
                     user_id, message, extra, guard, "\n\n[Note from the CPAA system, not written by the user: nothing has been prepared, so there "
                     "is nothing to approve yet. Call the tool for this request now.]", chat_id)
-                if ok and not (guard.held or guard.actions or guard.changed) and action_guard.claims_held(reply):
+                if ok and not (guard.held or guard.actions or guard.changed) and action_guard.claims_held(reply, message):
                     reply = "I couldn't prepare that, so nothing was sent or changed. Please ask me again."
             if stop.pressed.is_set():
                 return stop.text(), True
