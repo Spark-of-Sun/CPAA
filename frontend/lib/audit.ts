@@ -15,6 +15,7 @@ const LABELS: Record<string, string> = {
   "knowledge.add": "Added a knowledge note",
   "knowledge.delete": "Deleted a knowledge note",
   "history.delete": "Deleted chat history",
+  "chat.delete": "Deleted a web chat",
   "alert.urgent": "Urgent alert",
 }
 const OUTCOMES: Record<string, { text: string; tone: Tone }> = {

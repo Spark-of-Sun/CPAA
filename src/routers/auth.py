@@ -4,6 +4,7 @@ import os
 import httpx
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import RedirectResponse
+from src.clock import utcnow
 from src.services.auth import PROVIDER, oauth, get_logout_url
 from src.services import audit
 from src.services.user_service import free_email
@@ -11,7 +12,6 @@ from src.database import async_session
 from src.models.db_models import User
 from src.config import settings
 from sqlalchemy import func, select
-from datetime import datetime
 
 router = APIRouter()
 
@@ -97,7 +97,7 @@ async def callback(request: Request):
                         user.email = stored
                         user.name = name
                         user.picture = picture
-                        user.last_active_at = datetime.utcnow()
+                        user.last_active_at = utcnow()
                     else:
                         # Create new user
                         user = User(
@@ -105,8 +105,8 @@ async def callback(request: Request):
                             email=stored,
                             name=name,
                             picture=picture,
-                            created_at=datetime.utcnow(),
-                            updated_at=datetime.utcnow(),
+                            created_at=utcnow(),
+                            updated_at=utcnow(),
                         )
                         session.add(user)
                     

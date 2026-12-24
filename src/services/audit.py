@@ -1,9 +1,10 @@
 """Audit log: one row per significant action. Failures never break the action itself."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import delete, select
 
+from src.clock import utcnow
 from src.config import settings
 from src.database import async_session
 from src.models.db_models import AuditLog
@@ -16,7 +17,7 @@ async def record(user_id: Optional[str], action: str, target: Optional[str] = No
     try:
         async with async_session() as s:
             s.add(AuditLog(user_id=user_id, action=action[:100], target=(target or None) and target[:255],
-                           outcome=outcome[:20], created_at=datetime.utcnow()))
+                           outcome=outcome[:20], created_at=utcnow()))
             await s.commit()
     except Exception as e:
         print(f"WARNING: Audit log write failed ({action}): {type(e).__name__}")
@@ -34,7 +35,7 @@ async def list_for(user_id: str, limit: int = 50, before_id: Optional[int] = Non
 
 async def purge_old():
     """Delete rows older than AUDIT_RETENTION_DAYS (called daily by the task scheduler)."""
-    cutoff = datetime.utcnow() - timedelta(days=max(366, settings.audit_retention_days))
+    cutoff = utcnow() - timedelta(days=max(366, settings.audit_retention_days))
     async with async_session() as s:
         await s.execute(delete(AuditLog).where(AuditLog.created_at < cutoff))
         await s.commit()

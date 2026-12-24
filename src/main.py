@@ -4,6 +4,7 @@ A multi-platform personal assistant accessible via WhatsApp
 """
 import asyncio
 import os
+import warnings
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,11 +12,13 @@ from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
 
 load_dotenv()
+warnings.filterwarnings("ignore", message="Inheritance class AiohttpClientSession")  # inside Google's own library
+warnings.filterwarnings("ignore", message="Use `streamable_http_client`")  # inside the tool library
 
 from src import logging_setup
 logging_setup.setup()
 
-from src.routers import webhook, users, tools, connections, auth, whatsapp, linking, triggers, tasks, knowledge
+from src.routers import webhook, users, tools, connections, auth, whatsapp, linking, triggers, tasks, knowledge, chats
 from src.config import settings
 from src.services.rate_limit import RateLimitMiddleware
 from src.services.redis_client import redis_client
@@ -109,6 +112,7 @@ app.include_router(connections.router, prefix="/connections", tags=["Connections
 app.include_router(whatsapp.router, prefix="/whatsapp", tags=["WhatsApp Users"])
 app.include_router(linking.router, prefix="/linking", tags=["WhatsApp Linking"])
 app.include_router(tasks.router, prefix="/tasks", tags=["Tasks"])
+app.include_router(chats.router, prefix="/chats", tags=["Web Chat"])
 app.include_router(knowledge.router, prefix="/knowledge", tags=["Knowledge Base"])
 app.include_router(triggers.router, prefix="/triggers", tags=["Triggers"])
 app.include_router(triggers.webhook_router, prefix="/webhook", tags=["Composio Webhook"])

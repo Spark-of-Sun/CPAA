@@ -29,7 +29,7 @@ class RedisClient:
     
     async def disconnect(self):
         if self.client:
-            await self.client.close()
+            await self.client.aclose()
             self.client = None
     
     async def set(self, key: str, value: Any, ttl: Any = _DEFAULT_TTL) -> bool:

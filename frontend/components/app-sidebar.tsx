@@ -3,7 +3,7 @@
 import * as React from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { Bell, BookOpen, Brain, ChevronsUpDown, History, Home, ListTodo, LogOut, MessageCircle, MessagesSquare, Plug } from "lucide-react"
+import { Bell, BookOpen, Brain, ChevronsUpDown, History, Home, ListTodo, LogOut, MessageCircle, MessageCircleMore, MessagesSquare, Plug } from "lucide-react"
 
 import { api, User, LinkingStatus } from "@/lib/api"
 import { BrandMark } from "@/components/brand"
@@ -18,6 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 export const NAV = [
   { items: [
     { title: "Overview", url: "/dashboard", icon: Home },
+    { title: "Chats", url: "/dashboard/chats", icon: MessageCircleMore },
     { title: "Tasks", url: "/dashboard/tasks", icon: ListTodo },
     { title: "Chat history", url: "/dashboard/history", icon: MessagesSquare },
   ] },

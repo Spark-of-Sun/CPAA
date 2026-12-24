@@ -9,6 +9,7 @@ from typing import List, Optional, Dict
 from composio import Composio
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from src.clock import utcnow
 from src.services import app_catalog, integration_requests
 from src.services.redis_client import redis_client
 from src.database import async_session
@@ -259,7 +260,7 @@ class ComposioService:
                 await session.flush()
                 
                 # Use naive datetime for DB (no timezone)
-                now = datetime.utcnow()
+                now = utcnow()
                 
                 if existing:
                     # Update existing

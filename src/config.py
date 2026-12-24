@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     # Limits
     rate_limit_per_minute: int = 100          # API requests per user (or IP when logged out)
     whatsapp_rate_limit_per_minute: int = 30  # WhatsApp messages per phone number
+    web_chat_rate_limit_per_minute: int = 20  # web chat messages per user
     audit_retention_days: int = 365           # the database refuses to delete newer entries
     conversation_retention_days: int = 365
     

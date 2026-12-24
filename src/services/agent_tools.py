@@ -6,11 +6,13 @@ from zoneinfo import ZoneInfo
 
 from strands import tool
 
-from src.services import availability, conversations, integration_requests, knowledge
+from src.services import availability, conversations, integration_requests, knowledge, web_chats
 from src.services.memory_service import memory_service
 
 
-def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
+def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop, chat_id: str = "") -> list:
+    source = "dashboard" if chat_id else "whatsapp"
+
     def call(coro):
         return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=40)
 
@@ -21,7 +23,7 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
         Args:
             query: Key words.
         """
-        rows = call(conversations.search(user_id, query))
+        rows = call(web_chats.search(user_id, chat_id, query) if chat_id else conversations.search(user_id, query))
         return "\n".join(f"[{m['created_at'][:16]}] {m['role']}: {m['content'][:400]}" for m in rows) or "Nothing found."
 
     @tool
@@ -86,7 +88,7 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
 
     @tool
     def connect_app(app: str) -> str:
-        """Connect another app the user names. Returns a sign-in link to give them.
+        """Connect another app the user names. Returns a sign-in link to give them. Not for listing apps.
 
         Args:
             app: Name of the app, e.g. Spotify.
@@ -100,16 +102,16 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop) -> list:
             return "The list of apps can't be loaded right now. Ask the user to try again in a few minutes."
         found = app_catalog.search(catalog, app)[:5]
         if not found:
-            call(integration_requests.create(user_id, app, source="whatsapp"))
+            call(integration_requests.create(user_id, app, source=source))
             return f"{app} can't be connected yet. The request was passed on to the CPAA team; tell the user."
         plain = app_catalog.plain
         if plain(found[0]["name"]) != plain(app) and plain(found[0]["slug"]) != plain(app) and len(found) > 1:
-            return "Ask which one they mean: " + ", ".join(a["name"] for a in found)
+            return "Nothing was connected. These are only apps with a similar name, not the user's. Ask which one they mean: " + ", ".join(a["name"] for a in found)
         chosen = found[0]
         if chosen["slug"] in call(composio_service.connected_apps(user_id, only_active=True)):
             return f"{chosen['name']} is already connected."
         if chosen["access"] == "request":
-            call(integration_requests.create(user_id, chosen["name"], source="whatsapp"))
+            call(integration_requests.create(user_id, chosen["name"], source=source))
             return f"{chosen['name']} is available on request. The request was passed on to the CPAA team; tell the user."
         res = call(composio_service.initiate_connection(user_id, chosen["slug"], connect_callback_url()))
         if res.get("connected"):

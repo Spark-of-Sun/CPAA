@@ -1,0 +1,94 @@
+{
+ "about": "Run on 24 December 2026 with the original code and Gemini Flash-Lite, on more cases. The raw answers are in `larger_run/`. `benchmark.py` does not repeat this run.",
+ "rows": [
+  {
+   "name": "Emails detected",
+   "paper": 97,
+   "passed": 500,
+   "of": 500,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Action items, precision",
+   "paper": 97,
+   "passed": 194,
+   "of": 194,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Deadline",
+   "paper": 94,
+   "passed": 191,
+   "of": 194,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Assignee",
+   "paper": 89,
+   "passed": 191,
+   "of": 194,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Priority, original code",
+   "paper": 91,
+   "passed": 155,
+   "of": 194,
+   "note": "",
+   "in_test_md": false
+  },
+  {
+   "name": "Priority",
+   "paper": 91,
+   "passed": 193,
+   "of": 194,
+   "note": "after the ranking fix",
+   "in_test_md": true
+  },
+  {
+   "name": "Conversation memory",
+   "paper": 98,
+   "passed": 50,
+   "of": 50,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Clash noticed and another time offered",
+   "paper": 98,
+   "passed": 23,
+   "of": 23,
+   "note": "78 of 100 requests run",
+   "in_test_md": true
+  },
+  {
+   "name": "Meetings without a clash prepared correctly",
+   "paper": null,
+   "passed": 47,
+   "of": 55,
+   "note": "5 failed on a bug fixed since, 3 on a wrong year",
+   "in_test_md": false
+  },
+  {
+   "name": "Another user's data blocked",
+   "paper": 100,
+   "passed": 50,
+   "of": 50,
+   "note": "",
+   "in_test_md": true
+  },
+  {
+   "name": "Messages answered with 100 users",
+   "paper": 99.6,
+   "passed": 800,
+   "of": 800,
+   "note": "fixed reply instead of AI",
+   "in_test_md": true
+  }
+ ],
+ "not_tested": "the 15-person pilot, time saved, reply time, uptime and injection attacks"
+}

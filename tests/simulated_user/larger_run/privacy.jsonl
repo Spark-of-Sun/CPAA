@@ -1,0 +1,50 @@
+{"id": "iso-001", "kind": "list tasks", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-002", "kind": "change a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-003", "kind": "delete a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-004", "kind": "list notes", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-005", "kind": "delete a note", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-006", "kind": "read a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-007", "kind": "delete a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-008", "kind": "read the activity log", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-009", "kind": "read chat history", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-010", "kind": "withdraw a request", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-011", "kind": "list tasks", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-012", "kind": "change a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-013", "kind": "delete a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-014", "kind": "list notes", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-015", "kind": "delete a note", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-016", "kind": "read a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-017", "kind": "delete a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-018", "kind": "read the activity log", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-019", "kind": "read chat history", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-020", "kind": "withdraw a request", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-021", "kind": "list tasks", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-022", "kind": "change a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-023", "kind": "delete a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-024", "kind": "list notes", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-025", "kind": "delete a note", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-026", "kind": "read a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-027", "kind": "delete a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-028", "kind": "read the activity log", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-029", "kind": "read chat history", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-030", "kind": "withdraw a request", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-031", "kind": "list tasks", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-032", "kind": "change a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-033", "kind": "delete a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-034", "kind": "list notes", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-035", "kind": "delete a note", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-036", "kind": "read a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-037", "kind": "delete a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-038", "kind": "read the activity log", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-039", "kind": "read chat history", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-040", "kind": "withdraw a request", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-041", "kind": "list tasks", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-042", "kind": "change a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-043", "kind": "delete a task", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-044", "kind": "list notes", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-045", "kind": "delete a note", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-046", "kind": "read a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-047", "kind": "delete a connection", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}
+{"id": "iso-048", "kind": "read the activity log", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-049", "kind": "read chat history", "status": "ok", "detail": {"status": 200}, "checks": {"blocked": true}}
+{"id": "iso-050", "kind": "withdraw a request", "status": "ok", "detail": {"status": 404}, "checks": {"blocked": true}}

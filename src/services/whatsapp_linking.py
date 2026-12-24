@@ -6,6 +6,7 @@ import string
 from datetime import datetime, timezone
 from typing import Optional, Dict
 from sqlalchemy import select
+from src.clock import utcnow
 from src.services.redis_client import redis_client
 from src.database import async_session
 from src.models.db_models import User
@@ -140,7 +141,7 @@ class WhatsAppLinkingService:
                 )
                 user = result.scalar_one_or_none()
                 
-                now = datetime.utcnow()  # naive datetime, no timezone
+                now = utcnow()  # naive datetime, no timezone
 
                 if user:
                     user.whatsapp_number = phone_number
@@ -167,7 +168,7 @@ class WhatsAppLinkingService:
             {
                 "auth0_user_id": auth0_user_id,
                 "phone_number": phone_number,
-                "linked_at": datetime.utcnow().isoformat()
+                "linked_at": utcnow().isoformat()
             },
             ttl=None
         )

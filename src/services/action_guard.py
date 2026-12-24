@@ -54,7 +54,8 @@ HELD_MESSAGE = (
 )
 
 _YES = {"yes", "y", "yeah", "yep", "yup", "ok", "okay", "sure", "confirm", "confirmed", "approve", "approved",
-        "go ahead", "do it", "send it", "send", "yes send it", "yes please", "yes go ahead", "yes do it", "haan", "ha"}
+        "go ahead", "do it", "send it", "send", "yes send it", "yes please", "yes go ahead", "yes do it", "yes please send it", "haan", "ha",
+        "haan ji", "ha ji", "haan bhej do", "ha bhej do", "bhej do", "haan bhejo", "haan kar do", "ha kar do", "kar do", "theek hai", "thik hai"}
 _NO = {"no", "n", "nope", "nah", "cancel", "cancel it", "stop", "don't", "dont", "don't send", "dont send",
        "don't send it", "dont send it", "no thanks", "nahi"}
 
@@ -138,11 +139,19 @@ def _target(args: Any, key: str = "") -> set:
 
 
 _CLAIM = re.compile(r"\b(sent|booked|scheduled|created|deleted|cancell?ed|removed|invited|shared|done|set up)\b", re.I)
-_NOT_A_CLAIM = re.compile(r"\bnot\b|n't|\bunable\b|\bbusy\b|clash|conflict|\btaken\b|approv|confirm|waiting|pending|\bonce\b|\bready\b", re.I)
+_NOT_A_CLAIM = re.compile(r"\bnot\b|n't|\bunable\b|\bbusy\b|clash|conflict|\btaken\b|approv|confirm|waiting|pending|\bonce\b|\bready (to|for)\b", re.I)
 
 
 def claims_done(text: str) -> bool:
     return bool(_CLAIM.search(text)) and not _NOT_A_CLAIM.search(text)
+
+
+_SAYS_HELD = re.compile(r"\bI(?:['\u2019]ve| have)\b.*\b(?:waiting for|held for|awaiting|pending|needs?|ready for) your (?:approval|confirmation|yes|go-ahead)", re.I | re.S)
+
+
+def claims_held(text: str) -> bool:
+    """Says an action was prepared and waits for the user. Only true if the tool was really called."""
+    return bool(_SAYS_HELD.search(text))
 
 
 def is_internal(text: str) -> bool:
@@ -205,7 +214,8 @@ result_cache = ToolResultCache()
 class ActionGuard:
     """Strands hook provider for one agent run."""
 
-    def __init__(self, user_id: str, tz: ZoneInfo, message: str = "", already_done: Optional[List[Dict]] = None):
+    def __init__(self, user_id: str, tz: ZoneInfo, message: str = "", already_done: Optional[List[Dict]] = None, conv: str = ""):
+        self.conv = conv or user_id  # clashes the user was told about belong to one conversation
         self.user_id, self.tz, self.message = user_id, tz, message
         self.already_done = already_done or []  # approved actions that ran just before this turn
         self.clash_text = ""                    # what to tell the user if a booking was stopped
@@ -333,7 +343,7 @@ class ActionGuard:
     async def begin(self):
         try:
             await redis_client._ensure_connected()
-            told, version = await redis_client.client.mget(f"act:{self.user_id}:clashes", f"act:{self.user_id}:writes")
+            told, version = await redis_client.client.mget(f"act:{self.conv}:clashes", f"act:{self.user_id}:writes")
             self._told = json.loads(told) if told else {}
             result_cache.sync(self.user_id, version)
         except Exception as e:
@@ -344,7 +354,7 @@ class ActionGuard:
         try:
             await redis_client._ensure_connected()
             if self._clashes:
-                await redis_client.client.set(f"act:{self.user_id}:clashes", json.dumps({**self._told, **self._clashes}), ex=PENDING_TTL)
+                await redis_client.client.set(f"act:{self.conv}:clashes", json.dumps({**self._told, **self._clashes}), ex=PENDING_TTL)
             if self._wrote:
                 await note_write(self.user_id)
         except Exception as e:
@@ -429,18 +439,20 @@ def _load(raw: Optional[str]) -> Any:
         return None
 
 
-async def save_pending(user_id: str, held: List[Dict], asked_at: Optional[float] = None):
+# conv: the user id for WhatsApp, agent_manager.web_conv() for a web chat. A "yes" only counts in its own conversation.
+
+async def save_pending(conv: str, held: List[Dict], asked_at: Optional[float] = None):
     """asked_at: when the user was shown these. Only a later "yes" counts."""
     await redis_client._ensure_connected()
-    await redis_client.client.set(f"act:{user_id}:pending", _dump({"held": held, "asked_at": asked_at or time.time()}), ex=PENDING_TTL)
+    await redis_client.client.set(f"act:{conv}:pending", _dump({"held": held, "asked_at": asked_at or time.time()}), ex=PENDING_TTL)
 
 
-async def take_pending(user_id: str) -> tuple:
+async def take_pending(conv: str) -> tuple:
     """(held actions, when they were shown). Read and removed in one step, so each can run at most once."""
     await redis_client._ensure_connected()
     async with redis_client.client.pipeline(transaction=True) as p:
-        p.get(f"act:{user_id}:pending")
-        p.delete(f"act:{user_id}:pending")
+        p.get(f"act:{conv}:pending")
+        p.delete(f"act:{conv}:pending")
         raw, _ = await p.execute()
     data = _load(raw) or {}
     if isinstance(data, list):  # saved by the previous version
@@ -448,16 +460,22 @@ async def take_pending(user_id: str) -> tuple:
     return data.get("held") or [], data.get("asked_at") or 0.0
 
 
-async def set_note(user_id: str, note: str):
+async def has_pending(conv: str) -> bool:
+    """Is something waiting for a yes or no? Leaves it in place."""
+    await redis_client._ensure_connected()
+    return bool(await redis_client.client.exists(f"act:{conv}:pending"))
+
+
+async def set_note(conv: str, note: str):
     """Something the model should know on its next turn (e.g. the user cancelled)."""
     await redis_client._ensure_connected()
-    await redis_client.client.set(f"act:{user_id}:note", _dump(note), ex=NOTE_TTL)
+    await redis_client.client.set(f"act:{conv}:note", _dump(note), ex=NOTE_TTL)
 
 
-async def take_note(user_id: str) -> str:
+async def take_note(conv: str) -> str:
     await redis_client._ensure_connected()
     async with redis_client.client.pipeline(transaction=True) as p:
-        p.get(f"act:{user_id}:note")
-        p.delete(f"act:{user_id}:note")
+        p.get(f"act:{conv}:note")
+        p.delete(f"act:{conv}:note")
         raw, _ = await p.execute()
     return _load(raw) or ""

@@ -96,6 +96,19 @@ export default function AlertsPage() {
     else setLoading(false)
   }, [isGuest, load])
 
+  // New items and ratings arrive while the page is open
+  useEffect(() => {
+    if (isGuest) return
+    const refresh = async () => {
+      if (document.hidden) return
+      const res = await api.getTriggerActivity().catch(() => null)
+      if (res?.ok) setActivity(await res.json())
+    }
+    const timer = setInterval(refresh, 10_000)
+    document.addEventListener("visibilitychange", refresh)
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh) }
+  }, [isGuest])
+
   const isPro = data?.tier === "pro"
   const surveyDone = useMemo(
     () => !!data && questions.length > 0 && questions.every((q) => data.settings.survey.answers?.[q.id]),
@@ -255,6 +268,7 @@ export default function AlertsPage() {
   const items = activity
     ? [...activity.pending_medium, ...activity.pending_summary, ...activity.recent]
       .filter((it, i, arr) => arr.findIndex((x) => x.id === it.id) === i)
+      .sort((a, b) => b.ts - a.ts)
       .slice(0, 30)
     : []
   const numberField = (id: string, text: string, value: number, onChange: (n: number) => void) => (
@@ -424,7 +438,7 @@ export default function AlertsPage() {
         ) : (
           <RowList>
             {items.map((it) => {
-              const p = it.priority ? PRIORITY[it.priority] : { text: "Not rated", tone: "neutral" as Tone }
+              const p = it.priority ? PRIORITY[it.priority] : { text: "Waiting to be rated", tone: "neutral" as Tone }
               return (
                 <li key={it.id} className="flex items-start gap-4 p-4 text-sm">
                   <div className="min-w-0 flex-1">
