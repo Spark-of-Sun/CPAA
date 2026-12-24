@@ -175,6 +175,19 @@ def is_internal(text: str) -> bool:
     return any(k in text for k in ("HELD FOR APPROVAL", "WRONG FORMAT:", "NOT BOOKED:", "ALREADY DONE:"))
 
 
+_LOOSE_TIME = re.compile(r"^\s*(\d{4}-\d\d-\d\dT[\d:.]*\d(?:Z|[+-]\d\d:?\d\d)?)[\s,;.]+$")  # a time with stray punctuation after it
+_UTC_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|\+00:?00)")
+
+
+def mixed_zones(args: Dict) -> List[str]:
+    """Times marked as UTC next to another time zone: "5 pm" would be booked hours off, and it can't be told which was meant."""
+    zone = next((v for k, v in args.items() if re.sub(r"[^a-z]", "", k.lower()) == "timezone" and isinstance(v, str)), "")
+    if "/" not in zone or zone.lower() in ("etc/utc", "etc/gmt", "etc/uct"):
+        return []
+    return [f"{k} is marked as UTC but the time zone is {zone}: give the local time there, without Z or an offset"
+            for k, v in args.items() if isinstance(v, str) and _UTC_TIME.fullmatch(v)]
+
+
 def is_read_only(name: str, args: Any = None) -> bool:
     words = name.upper().split("_")
     if words[0] == "COMPOSIO":
@@ -354,6 +367,7 @@ class ActionGuard:
         if not isinstance(args, dict):
             args = {"input": args}
         if name not in LOCAL_TOOLS:
+            args = {k: _LOOSE_TIME.sub(r"\1", v) if isinstance(v, str) else v for k, v in args.items()}
             args, wrong = fit_args(args, getattr(getattr(event.selected_tool, "mcp_tool", None), "inputSchema", None))
             if wrong:
                 event.cancel_tool = f"WRONG FORMAT: {'; '.join(wrong)}. Nothing was done. Call this tool again with that corrected."
@@ -361,6 +375,10 @@ class ActionGuard:
             event.tool_use["input"] = args
         if is_read_only(name, args):
             self._from_cache(event, name, args)
+            return
+        mixed = mixed_zones(args) if name not in LOCAL_TOOLS else []
+        if mixed:
+            event.cancel_tool = f"WRONG FORMAT: {'; '.join(mixed)}. Nothing was done. Call this tool again with that corrected."
             return
         if any(d["tool"] == name and _target(d["args"]) == _target(args) for d in self.already_done):
             event.cancel_tool = "ALREADY DONE: this was just carried out after the user approved it. Don't repeat it."
