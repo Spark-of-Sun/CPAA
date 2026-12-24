@@ -166,9 +166,18 @@ def claims_done(text: str) -> bool:
 _SAYS_HELD = re.compile(r"\bI(?:['\u2019]ve| have)\b.*\b(?:waiting for|held for|awaiting|pending|needs?|ready for) your (?:approval|confirmation|yes|go-ahead)", re.I | re.S)
 
 
-def claims_held(text: str) -> bool:
-    """Says an action was prepared and waits for the user. Only true if the tool was really called."""
-    return bool(_SAYS_HELD.search(text))
+# Asking for a yes in words: "Please confirm that I can proceed with sending this email"
+_ASKS_YES = re.compile(r"\b(?:please|kindly|just|could you|can you)\s+(?:\w+\s+)?(?:confirm|approve)\b|\b(?:shall|should|may|can) I (?:go ahead|proceed|send (?:it|this|the))\b|"
+                       r"\blet me know if (?:I (?:can|should)|you(?:'d| would) like me to) (?:go ahead|proceed|send)", re.I)
+_TYPED_EMAIL = re.compile(r"^\W*subject\W*:.*\S", re.I | re.M)
+_WANTS_TEXT = re.compile(r"\b(?:draft|drafts|write me|template|sample|example|wording|suggest|show me|don'?t send|do not send|without sending)\b", re.I)
+
+
+def claims_held(text: str, message: str = "") -> bool:
+    """Says an action was prepared and waits for the user, or types out an email and asks whether to send it.
+    Only the tool call prepares anything: without one there is nothing the user could approve."""
+    return bool(_SAYS_HELD.search(text)) or bool(
+        _TYPED_EMAIL.search(text) and _ASKS_YES.search(text) and not _WANTS_TEXT.search(re.sub(r"\S+@\S+", "", message)))
 
 
 def is_internal(text: str) -> bool:
