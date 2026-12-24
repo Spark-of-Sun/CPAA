@@ -36,7 +36,7 @@ services:
       - MODE=${MODE:-production}
       - AGENT_SESSION_DIR=/data/agent_sessions
       - REDIS_URL=redis://redis:6379
-      - FRONTEND_URL=https://cpaa.ganpatikrsah.site
+      - FRONTEND_URL=https://newcpaa.ganpatikrsah.site
     volumes:
       - agent-sessions:/data/agent_sessions  # conversations survive restarts and redeploys
       - app-logs:/app/logs
