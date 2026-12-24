@@ -3,8 +3,8 @@ from typing import Dict, List, Optional
 
 from sqlalchemy import delete, func, select
 
-from src.clock import utcnow
-from src.database import async_session
+from src.clock import stamp, utcnow
+from src.database import async_session, read_session
 from src.models.db_models import AgentSession, ToolConnection, User
 
 
@@ -24,7 +24,7 @@ async def free_email(session, user_id: str, email: Optional[str]) -> Optional[st
 
 class UserService:
     async def get_user(self, user_id: str) -> Optional[Dict]:
-        async with async_session() as s:
+        async with read_session() as s:
             u = await s.get(User, user_id)
             if not u:
                 return None
@@ -38,8 +38,8 @@ class UserService:
             "picture": u.picture,
             "preferences": u.preferences or {},
             "connected_tools": sorted(set(tools)),
-            "created_at": u.created_at.isoformat() if u.created_at else None,
-            "updated_at": u.updated_at.isoformat() if u.updated_at else None,
+            "created_at": stamp(u.created_at),
+            "updated_at": stamp(u.updated_at),
         }
 
     async def ensure_user(self, user_id: str, name: Optional[str] = None, email: Optional[str] = None) -> Dict:
@@ -81,14 +81,14 @@ class UserService:
             return None
 
     async def get_user_sessions(self, user_id: str) -> List[Dict]:
-        async with async_session() as s:
+        async with read_session() as s:
             rows = (await s.execute(select(AgentSession).where(AgentSession.user_id == user_id))).scalars().all()
         return [{
             "session_id": r.id,
             "session_type": r.session_type,
             "message_count": r.message_count or 0,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "last_activity_at": r.last_activity_at.isoformat() if r.last_activity_at else None,
+            "created_at": stamp(r.created_at),
+            "last_activity_at": stamp(r.last_activity_at),
         } for r in rows]
 
     async def delete_session(self, user_id: str, session_id: str) -> bool:

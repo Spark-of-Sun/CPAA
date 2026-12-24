@@ -12,7 +12,7 @@ import re
 import sys
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 
 _console = logging.getLogger("cpaa.console")
@@ -24,7 +24,7 @@ _POLLED = ("GET", "/chats/{chat_id}")  # an open chat asks every 2 seconds
 
 class JsonFormatter(logging.Formatter):
     def format(self, r: logging.LogRecord) -> str:
-        out = {"@timestamp": datetime.fromtimestamp(r.created, timezone.utc).isoformat(timespec="milliseconds"),
+        out = {"@timestamp": datetime.fromtimestamp(r.created).astimezone().isoformat(timespec="milliseconds"),
                "level": r.levelname, "logger": r.name, "message": r.getMessage(),
                "instance": os.getenv("HOSTNAME", "local")}
         out.update({f: getattr(r, f) for f in _FIELDS if hasattr(r, f)})

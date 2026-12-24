@@ -26,6 +26,7 @@ when the user writes again. MODE=local ignores the window (emulator testing).
 Logs: details go to logs/triggers.log; the backend console gets one line per event.
 """
 import asyncio
+import logging
 import os
 import threading
 import time
@@ -42,6 +43,7 @@ from src.services.triggers import settings as tsettings
 from src.services.triggers.config import GENERIC_TRIGGER_CAP, PRO_LIMITS, TOOLKIT_DEFAULTS, TOOLKIT_PROFILES, kind_of
 from src.services.triggers.log import backend, event_line, tlog
 from src.services.triggers.normalize import normalize
+from src.services.token_saver import times_in_words
 
 MODE = os.getenv("MODE", "local").strip().lower()
 WINDOW_SECONDS = 24 * 3600
@@ -118,12 +120,18 @@ class TriggerService:
             tlog.warning(f"could not ensure user_trigger_settings table (settings stay in Redis): {e}")
 
     def _start_listener(self):
+        # The library's own lines ("'NoneType' object has no attribute 'sock' - goodbye") explain nothing; ours below do
+        logging.getLogger("websocket").setLevel(logging.CRITICAL)
+
         def run():
-            delay = 5
+            delay, failed = 5, False
             while not self._stop.is_set():
                 try:
-                    self._subscription = self._composio.triggers.subscribe()
+                    self._subscription = self._composio.triggers.subscribe(timeout=60)  # looking up the address alone can take 15s under WSL
                     tlog.info("subscribe(): connected, listening for trigger events")
+                    if failed:
+                        print("Live alerts connected again")
+                    failed = False
 
                     @self._subscription.handle()
                     def _on_event(data):
@@ -134,6 +142,9 @@ class TriggerService:
                     self._subscription.wait_forever()
                 except Exception as e:
                     tlog.error(f"subscribe() dropped: {type(e).__name__} {str(e)[:200]}; reconnecting in {delay}s")
+                    if not failed:
+                        print(f"WARNING: Live alerts not connected ({type(e).__name__}); trying again. Details: logs/triggers.log")
+                    failed = True
                     self._stop.wait(delay)
                     delay = min(delay * 2, 300)
 
@@ -164,6 +175,8 @@ class TriggerService:
                 tlog.debug(f"slack message for {uid} not a DM/mention/chosen channel, ignored")
                 return
 
+            tz = ZoneInfo(cfg.get("timezone") or tsettings.DEFAULT_TZ)
+            item.update({k: times_in_words(item[k], tz) for k in ("title", "text", "full") if item.get(k)})
             kind = item["kind"]
             full = item.pop("full", "")
             keep = cfg["storage"][kind]

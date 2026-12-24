@@ -19,7 +19,7 @@ import numpy as np
 from sqlalchemy import delete, func, select
 
 from src.clock import utcnow
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import KnowledgeItem
 from src.services.triggers.crypto import seal, unseal
 from src.services.triggers.log import tlog
@@ -91,7 +91,7 @@ async def add_note(user_id: str, space: str, title: str, text: str) -> Dict:
         raise KnowledgeError("A note needs a title and some text")
     if len(text) > MAX_NOTE:
         raise KnowledgeError(f"Notes can have at most {MAX_NOTE:,} characters")
-    async with async_session() as s:
+    async with read_session() as s:
         count = (await s.execute(select(func.count(func.distinct(KnowledgeItem.doc_id))).where(
             KnowledgeItem.user_id == user_id, KnowledgeItem.space != "activity"))).scalar()
     if count >= MAX_NOTES:
@@ -155,7 +155,7 @@ async def purge_old():
 
 async def list_notes(user_id: str) -> List[Dict]:
     """Company and project notes, newest first, with their pieces joined again."""
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(select(KnowledgeItem).where(
             KnowledgeItem.user_id == user_id, KnowledgeItem.space != "activity")
             .order_by(KnowledgeItem.created_at.desc(), KnowledgeItem.doc_id, KnowledgeItem.part))).scalars().all()
@@ -175,7 +175,7 @@ async def search(user_id: str, query: str, space: str = "all", limit: int = 5) -
     q = select(KnowledgeItem).where(KnowledgeItem.user_id == user_id)
     if space != "all":
         q = q.where(KnowledgeItem.space == space)
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(q)).scalars().all()
     if not rows:
         return []

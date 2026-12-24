@@ -5,7 +5,7 @@ Uses Streamable HTTP transport to connect to Composio MCP servers
 import os
 from typing import Optional, Dict, List
 from contextlib import contextmanager
-from mcp.client.streamable_http import streamablehttp_client
+from src.services.mcp_transport import connect
 from strands.tools.mcp import MCPClient
 from src.services.redis_client import redis_client
 from src.config import settings
@@ -33,7 +33,7 @@ class MCPManager:
         try:
             client = MCPClient(
              
-                lambda: streamablehttp_client(url=url, headers=headers or None)
+                lambda: connect(url, headers)
             )
             return client
         except Exception as e:

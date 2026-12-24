@@ -4,6 +4,7 @@ import hmac
 import json
 import os
 import httpx
+import time
 import traceback
 from fastapi import APIRouter, Request, HTTPException, BackgroundTasks
 from fastapi.responses import PlainTextResponse
@@ -226,6 +227,7 @@ async def process_message(message: WhatsAppMessage):
     # Send response back via WhatsApp (outside the try so send failures
     # aren't reported as agent errors)
     await send_whatsapp_message(message.from_number, response)
+    print(f"COMPLETE  WhatsApp message answered in {time.time() - message.received_at:.1f}s, from message received to reply sent")
 
 
 def get_help_message() -> str:
