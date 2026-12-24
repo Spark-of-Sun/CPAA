@@ -8,9 +8,12 @@ talk the model past it:
   3. "yes" runs exactly those arguments (AgentManager._execute_approved). Any other
      message drops the held action.
 """
+import threading
+import asyncio
 import json
 import re
 import time
+from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
@@ -42,6 +45,8 @@ _READ_FIRST = {"GET", "GETS", "LIST", "LISTS", "FETCH", "FETCHES", "SEARCH", "SE
 _RISKY = re.compile(r"^(SEND|ARCHIV|REPL(Y|IES)|FORWARD|DELET|REMOV|TRASH|CLEAR|EMPTY|INVIT|SHAR(E|ING)|UNSHARE|POST|"
                     r"PUBLISH|CANCEL|PERMISSION|TRANSFER|WIPE|PURGE|REVOKE|EXECUTE|RUN|ACLS?$|COLLABORATOR|MEMBER|REFUND|MERG|REPLAC|"
                     r"PAY(MENT|OUT)?S?$|CHARGE)")
+# Meetings that already exist may have other people in them, who aren't named in the call
+_AFFECTS_OTHERS = re.compile(r"^(UPDATE|PATCH|MOVE|EVENTS_MOVE|BATCH|END)_.*(EVENTS?|MEETINGS?|WEBINARS?|CONFERENCE)(_|$)|^BATCH_EVENTS|^EVENTS_MOVE|REGISTRANT|^UPDATE_SPACE")
 _SQL_WRITE = re.compile(r"\b(insert\s+into|update\s+\S+\s+set|delete\s+from|merge\s+into|drop|alter|truncate|grant|revoke|create|"
                         r"call|execute)\b", re.I)
 _PEOPLE_KEY = re.compile(r"attendee|invitee|guest|participant|recipient|forward", re.I)
@@ -89,6 +94,8 @@ def needs_approval(name: str, args: Dict) -> bool:
     if is_read_only(name, args):
         return False
     if any(_RISKY.match(w) for w in words):
+        return True
+    if _AFFECTS_OTHERS.search("_".join(words)):
         return True
     if ("MESSAGE" in words or "COMMENT" in words) and any(w in ("CREATE", "ADD", "SCHEDULE") for w in words):
         return True
@@ -142,6 +149,15 @@ _CLAIM = re.compile(r"\b(sent|booked|scheduled|created|deleted|cancell?ed|remove
 _NOT_A_CLAIM = re.compile(r"\bnot\b|n't|\bunable\b|\bbusy\b|clash|conflict|\btaken\b|approv|confirm|waiting|pending|\bonce\b|\bready (to|for)\b", re.I)
 
 
+_I_DID = re.compile(r"\bI(?:['\u2019]ve| have)? (?:just |now |already |successfully )*(sent|booked|scheduled|rescheduled|created|deleted|cancell?ed|removed|"
+                    r"invited|shared|moved|updated|changed|added|set up)\b", re.I)
+
+
+def says_i_did(text: str) -> bool:
+    """"I have scheduled it, pending your approval": misleading while nothing has been done yet"""
+    return bool(_I_DID.search(text))
+
+
 def claims_done(text: str) -> bool:
     return bool(_CLAIM.search(text)) and not _NOT_A_CLAIM.search(text)
 
@@ -156,7 +172,7 @@ def claims_held(text: str) -> bool:
 
 def is_internal(text: str) -> bool:
     """Tool instructions meant for the model, repeated in its reply"""
-    return any(k in text for k in ("HELD FOR APPROVAL", "NOT BOOKED:", "ALREADY DONE:"))
+    return any(k in text for k in ("HELD FOR APPROVAL", "WRONG FORMAT:", "NOT BOOKED:", "ALREADY DONE:"))
 
 
 def is_read_only(name: str, args: Any = None) -> bool:
@@ -167,6 +183,43 @@ def is_read_only(name: str, args: Any = None) -> bool:
     if not words or _WRITES & set(words) or _writes_sql(words, args):
         return False
     return words[0] in _READ_FIRST or (words[-1] == "LIST" and not any(_RISKY.match(w) for w in words))
+
+
+def _types(prop: Any) -> set:
+    if not isinstance(prop, dict):
+        return set()
+    own = prop.get("type")
+    found = {own} if isinstance(own, str) else set(own or [])
+    for key in ("anyOf", "oneOf"):
+        for option in prop.get(key) or []:
+            found |= _types(option) or {"any"}
+    return found - {"null"}
+
+
+def fit_args(args: Dict, schema: Any) -> tuple:
+    """(arguments in the format the app expects, names of those that don't fit). Only the wrapping is changed, never the value."""
+    props = (schema or {}).get("properties") or {} if isinstance(schema, dict) else {}
+    out, wrong = {}, []
+    for k, v in args.items():
+        types = _types(props.get(k))
+        if types == {"string"}:
+            if isinstance(v, list) and len(v) == 1:
+                v = v[0]
+            if v is None or v == []:
+                continue
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                v = str(v)
+            if not isinstance(v, str):
+                wrong.append(f"{k} must be one plain text value")
+        elif types and types <= {"integer", "number"} and isinstance(v, str) and re.fullmatch(r"-?\d+(\.\d+)?", v.strip()):
+            v = float(v) if "." in v else int(v)
+        elif types == {"boolean"} and isinstance(v, str) and v.lower() in ("true", "false"):
+            v = v.lower() == "true"
+        elif types == {"array"} and isinstance(v, str):
+            several = _EMAIL.findall(v)
+            v = several if len(several) > 1 else [v] if v.strip() else []
+        out[k] = v
+    return out, wrong
 
 
 class ToolResultCache:
@@ -211,10 +264,49 @@ class ToolResultCache:
 result_cache = ToolResultCache()
 
 
+_SAVED = {"memory": "Memory updated", "add_task": "Task added", "update_task": "Task updated", "save_knowledge": "Note saved",
+          "connect_app": "Integration set up"}
+
+
+class Stop:
+    """The user's Stop button for one reply. Once pressed no further tool runs; what already went through is reported."""
+
+    def __init__(self):
+        self.pressed = threading.Event()  # read by the agent's worker thread
+        self.now = asyncio.Event()        # waited for by the server
+        self.started = False              # false while queued behind another message
+        self.agent = None
+        self.did: List[str] = []
+        self.unsure: List[str] = []
+        self.running: Dict[str, str] = {}  # actions sent to an app and not answered yet
+
+    def press(self):
+        self.pressed.set()
+        self.now.set()
+        if self.agent:
+            self.agent.cancel()
+
+    def watch(self, agent):
+        self.agent = agent
+        if self.pressed.is_set():
+            agent.cancel()
+
+    def text(self) -> str:
+        unsure = list(dict.fromkeys(self.unsure + list(self.running.values())))
+        parts = ["Stopped."]
+        if self.did:
+            parts.append(f"This was already done: {', '.join(dict.fromkeys(self.did))}.")
+        if unsure:
+            parts.append(f"This had already started, so please check whether it went through: {', '.join(unsure)}.")
+        return " ".join(parts) if len(parts) > 1 else "Stopped. Nothing was sent or changed."
+
+
 class ActionGuard:
     """Strands hook provider for one agent run."""
 
-    def __init__(self, user_id: str, tz: ZoneInfo, message: str = "", already_done: Optional[List[Dict]] = None, conv: str = ""):
+    def __init__(self, user_id: str, tz: ZoneInfo, message: str = "", already_done: Optional[List[Dict]] = None, conv: str = "",
+                 stop: Optional[Stop] = None):
+        self.stop = stop or Stop()
         self.conv = conv or user_id  # clashes the user was told about belong to one conversation
         self.user_id, self.tz, self.message = user_id, tz, message
         self.already_done = already_done or []  # approved actions that ran just before this turn
@@ -228,6 +320,7 @@ class ActionGuard:
         self._told: Dict[str, float] = {}  # clashes the user already knows about
         self._wrote = False
         self.changed = False  # something was done that must not be repeated by running the turn again
+        self.names: Dict[str, str] = {}  # id -> name, from what was looked up in this turn
         self.held: List[Dict] = []     # {"tool", "mcp_name", "args"}
         self.actions: List[Dict] = []  # {"tool", "outcome"} for the audit log
 
@@ -252,11 +345,20 @@ class ActionGuard:
         print(f"{u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else ""))
 
     def _before(self, event: BeforeToolCallEvent):
+        if self.stop.pressed.is_set():
+            event.cancel_tool = "STOPPED: the user pressed Stop. Don't call any more tools."
+            return
         name = event.tool_use.get("name", "")
         self.used.append(name)
         args = event.tool_use.get("input") or {}
         if not isinstance(args, dict):
             args = {"input": args}
+        if name not in LOCAL_TOOLS:
+            args, wrong = fit_args(args, getattr(getattr(event.selected_tool, "mcp_tool", None), "inputSchema", None))
+            if wrong:
+                event.cancel_tool = f"WRONG FORMAT: {'; '.join(wrong)}. Nothing was done. Call this tool again with that corrected."
+                return
+            event.tool_use["input"] = args
         if is_read_only(name, args):
             self._from_cache(event, name, args)
             return
@@ -278,16 +380,27 @@ class ActionGuard:
                 event.cancel_tool = clash
                 return
         if not needs_approval(name, args):
+            if name in LOCAL_WRITES or name not in LOCAL_TOOLS:
+                self.stop.running[str(event.tool_use.get("toolUseId"))] = _SAVED.get(name) or title_of(name)
             return
         args = _fix_newlines(args)
         event.cancel_tool = HELD_MESSAGE
         entry = {"tool": name, "args": args, "note": note,
                  "mcp_name": getattr(getattr(event.selected_tool, "mcp_tool", None), "name", name)}
+        about = list(dict.fromkeys(self.names[str(v)] for v in args.values() if isinstance(v, (str, int)) and str(v) in self.names))
+        if about:
+            entry["about"] = ", ".join(about)
         if entry not in self.held:
             self.held.append(entry)
 
     def _after(self, event: AfterToolCallEvent):
         name = event.tool_use.get("name", "")
+        doing = self.stop.running.pop(str(event.tool_use.get("toolUseId")), None)
+        if doing and not event.cancel_message:
+            if not result_failed(event.result):
+                self.stop.did.append(doing)
+            elif self.stop.pressed.is_set():  # interrupted: the app may have done it all the same
+                self.stop.unsure.append(doing)
         if event.cancel_message or event.retry:
             return
         args = event.tool_use.get("input") or {}
@@ -296,6 +409,10 @@ class ActionGuard:
         if name in LOCAL_TOOLS:
             return
         failed = result_failed(event.result)
+        try:
+            self.names.update(names_by_id(json.loads(result_text(event.result))))
+        except ValueError:
+            pass
         event.result = compact_result(event.result)
         metrics.TOOL_CALLS.labels(name.split("_")[0].lower(), "failed" if failed else "success").inc()
         if is_read_only(name, args):
@@ -378,6 +495,29 @@ def result_text(result: Any) -> str:
     return "\n".join(parts)
 
 
+def failure_reason(result: Any) -> str:
+    """For the log: what the app answered, without addresses"""
+    text = result_text(result)
+    found = re.search(r'"(?:error|message)"\s*:\s*"((?:[^"\\]|\\.){3,300})', text)
+    return _EMAIL.sub("<address>", " ".join((found.group(1) if found else text[:300]).replace("\\n", " ").split()))
+
+
+def names_by_id(value: Any, found: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Names of the files, events and meetings in a result, so an approval can say what an id stands for"""
+    found = {} if found is None else found
+    if isinstance(value, list):
+        for v in value:
+            names_by_id(v, found)
+    elif isinstance(value, dict):
+        name = next((value[k] for k in ("name", "summary", "topic", "subject", "title") if isinstance(value.get(k), str) and value[k].strip()), None)
+        for k in ("id", "fileId", "event_id", "eventId", "messageId", "threadId", "uuid"):
+            if name and isinstance(value.get(k), (str, int)) and not isinstance(value[k], bool):
+                found[str(value[k])] = " ".join(name.split())[:120]
+        for v in value.values():
+            names_by_id(v, found)
+    return found
+
+
 def result_failed(result: Any) -> bool:
     """Composio reports many failures as a normal result containing "successful": false."""
     if not isinstance(result, dict) or result.get("status") == "error":
@@ -390,10 +530,44 @@ def result_failed(result: Any) -> bool:
 def title_of(tool: str) -> str:
     app, _, action = tool.partition("_")
     names = {"GOOGLECALENDAR": "Google Calendar", "GOOGLEDRIVE": "Google Drive", "GMAIL": "Gmail"}
-    return f"{names.get(app.upper(), app.title())}: {action.replace('_', ' ').lower()}"
+    name = names.get(app.upper(), app.title())
+    action = action.replace("_", " ").lower().removeprefix(name.lower() + " ").removesuffix(" action")
+    return f"{name}: {action}"
+
+
+# Read like an email or an invitation, whatever order the model filled the fields in
+_FIRST = ["recipient_email", "to", "extra_recipients", "cc", "bcc", "subject", "summary", "title", "name", "start_datetime", "end_datetime",
+          "attendees", "location", "channel"]
+_LAST = ["description", "body", "message_body", "message", "text", "markdown_text", "content"]  # the text itself, under everything else
+_LABELS = {"start_time": "Starts", "end_time": "Ends", "create_meeting_room": "Google Meet link", "fileId": "File id", "file_id": "File id",
+           "emailAddress": "Email address", "recipient_email": "To", "extra_recipients": "Also to", "summary": "Title", "start_datetime": "Starts", "end_datetime": "Ends", "body": "Message",
+           "message_body": "Message", "markdown_text": "Message", "text": "Message"}
+_LOCAL_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d)?")
+
+
+def _in_order(args: Dict) -> List[tuple]:
+    def place(k: str) -> int:
+        return _FIRST.index(k) if k in _FIRST else 200 + _LAST.index(k) if k in _LAST else 100
+    return sorted(args.items(), key=lambda kv: place(kv[0]))
 
 
 def _show(value: Any) -> str:
+    if isinstance(value, str) and _LOCAL_TIME.fullmatch(value):
+        try:
+            when = datetime.fromisoformat(value)
+            return f"{when.strftime('%a')}, {when.day} {when.strftime('%b %Y')}, {when.strftime('%I:%M %p').lstrip('0')}"
+        except ValueError:
+            return value
+    if isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.0+)?)?(Z|[+-]\d\d:\d\d)", value):  # the offset is shown: it may not be the user's
+        try:
+            when = datetime.fromisoformat(value)
+            return f"{_show(when.strftime('%Y-%m-%dT%H:%M:%S'))} ({when.tzname()})"
+        except ValueError:
+            return value
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, list) and value and all(isinstance(v, dict) and set(v) == {"email"} for v in value):
+        return ", ".join(str(v["email"]) for v in value)
     if isinstance(value, list) and all(not isinstance(v, (dict, list)) for v in value):
         return ", ".join(map(str, value))
     return json.dumps(value, ensure_ascii=False, default=str) if isinstance(value, (dict, list)) else str(value)
@@ -404,11 +578,12 @@ def render(held: List[Dict]) -> str:
     out = []
     for n, h in enumerate(held, 1):
         head = f"*{n}. {title_of(h['tool'])}*" if len(held) > 1 else f"*{title_of(h['tool'])}*"
-        lines = [head]
-        for k, v in h["args"].items():
-            if v in (None, "", [], {}) or (k == "user_id" and v == "me"):
+        lines = [head] + ([f"Item: {h['about']}"] if h.get("about") else [])
+        for k, v in _in_order(h["args"]):
+            if v in (None, "", [], {}) or (k, v) in (("user_id", "me"), ("calendar_id", "primary"), ("is_html", False), ("supportsAllDrives", True)):
                 continue
-            lines.append(f"{k.replace('_', ' ').strip().capitalize()}: {_show(v)}")
+            label, text = _LABELS.get(k) or " ".join(k.replace("_", " ").split()).capitalize(), _show(v)
+            lines.append(f"\n{label}:\n{text}" if k in _LAST and (len(text) > 60 or "\n" in text) else f"{label}: {text}")
         if h.get("note"):
             lines.append(f"⚠️ {h['note'][0].upper()}{h['note'][1:]}")
         out.append("\n".join(lines))

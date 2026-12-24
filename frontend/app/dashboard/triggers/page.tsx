@@ -1,8 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link"
 import { api, TriggerChoice, TriggerException, TriggerItem, TriggerSettings } from "@/lib/api"
+import { useRemembered } from "@/lib/remember"
 import { appLabel } from "@/lib/apps"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { useGuest } from "@/contexts/guest-context"
@@ -36,9 +37,13 @@ type Question = { id: string; text: string }
 type SettingsResponse = {
   tier: "free" | "pro"
   settings: TriggerSettings
+  /** Only those that offer alerts */
   connected_toolkits: string[]
+  any_connected?: boolean
   mode: string
 }
+const switchedOn = (d: SettingsResponse) => Object.entries(d.settings.toolkits || {}).filter(([, t]) => t.enabled).map(([name]) => name)
+
 type Activity = {
   recent: TriggerItem[]
   pending_medium: TriggerItem[]
@@ -49,11 +54,12 @@ type Activity = {
 
 export default function AlertsPage() {
   const { isGuest, requireAuth } = useGuest()
-  const [data, setData] = useState<SettingsResponse | null>(null)
-  const [questions, setQuestions] = useState<Question[]>([])
-  const [defaults, setDefaults] = useState<Record<string, TriggerChoice>>({}) // starting importance for some apps
-  const [activity, setActivity] = useState<Activity | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [data, setData] = useRemembered<SettingsResponse | null>("alerts", null)
+  const loaded = useRef(data?.settings) // as last sent by the server, to tell what was edited here
+  const [questions, setQuestions] = useRemembered<Question[]>("alerts:questions", [])
+  const [defaults, setDefaults] = useRemembered<Record<string, TriggerChoice>>("alerts:defaults", {}) // starting importance for some apps
+  const [activity, setActivity] = useRemembered<Activity | null>("alerts:activity", null)
+  const [loading, setLoading] = useState(!data)
   const [busyToolkit, setBusyToolkit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -65,8 +71,8 @@ export default function AlertsPage() {
   const [toolkitAnswers, setToolkitAnswers] = useState<Record<string, TriggerChoice>>({})
 
   // editable copy of settings
-  const [draft, setDraft] = useState<TriggerSettings | null>(null)
-  const [channels, setChannels] = useState<string | null>(null) // as typed; split when saving
+  const [draft, setDraft] = useState<TriggerSettings | null>(data?.settings ?? null)
+  const [channels, setChannels] = useState<string | null>(data?.settings.slack_channels.join(", ") ?? null) // as typed; split when saving
 
   const load = useCallback(async () => {
     try {
@@ -74,8 +80,15 @@ export default function AlertsPage() {
       if (s.ok) {
         const d: SettingsResponse = await s.json()
         setData(d)
-        setDraft((old) => old ?? d.settings) // keep what is being edited in other sections
-        setChannels((old) => old ?? d.settings.slack_channels.join(", "))
+        // Take over what changed on the server, but keep what is being edited here
+        const before = loaded.current
+        loaded.current = d.settings
+        setDraft((old) => (!old || !before ? d.settings : Object.fromEntries(Object.entries({ ...d.settings, ...old }).map(([k, mine]) => {
+          const key = k as keyof TriggerSettings
+          return [k, JSON.stringify(mine) === JSON.stringify(before[key]) ? d.settings[key] : mine]
+        })) as unknown as TriggerSettings))
+        const typed = d.settings.slack_channels.join(", ")
+        setChannels((old) => (old === null || old === before?.slack_channels.join(", ") ? typed : old))
       }
       setFailed(!s.ok || !q.ok)
       if (q.ok) {
@@ -89,7 +102,7 @@ export default function AlertsPage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setData, setQuestions, setDefaults, setActivity])
 
   useEffect(() => {
     if (!isGuest) load()
@@ -107,7 +120,7 @@ export default function AlertsPage() {
     const timer = setInterval(refresh, 10_000)
     document.addEventListener("visibilitychange", refresh)
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh) }
-  }, [isGuest])
+  }, [isGuest, setActivity])
 
   const isPro = data?.tier === "pro"
   const surveyDone = useMemo(
@@ -118,7 +131,7 @@ export default function AlertsPage() {
   const openSurvey = (toolkit: string | null) => {
     if (!data) return
     setAnswers({ ...(data.settings.survey.answers || {}) })
-    const shown = [...data.connected_toolkits, ...Object.keys(data.settings.toolkits || {}), ...(toolkit ? [toolkit] : [])]
+    const shown = [...data.connected_toolkits, ...switchedOn(data), ...(toolkit ? [toolkit] : [])]
     const preset = Object.fromEntries(shown.filter((t) => defaults[t]).map((t) => [t, defaults[t]]))
     setToolkitAnswers({ ...preset, ...(data.settings.survey.toolkits || {}) })
     setSurveyFor(toolkit)
@@ -264,7 +277,7 @@ export default function AlertsPage() {
     )
   }
 
-  const toolkits = Array.from(new Set([...data.connected_toolkits, ...Object.keys(data.settings.toolkits || {})])).sort()
+  const toolkits = Array.from(new Set([...data.connected_toolkits, ...switchedOn(data)])).sort()
   const items = activity
     ? [...activity.pending_medium, ...activity.pending_summary, ...activity.recent]
       .filter((it, i, arr) => arr.findIndex((x) => x.id === it.id) === i)
@@ -293,9 +306,9 @@ export default function AlertsPage() {
 
       {rules}
 
-      <Section title="Integrations" description="Turn alerts on for each connected integration.">
+      <Section title="Integrations" description="Your connected integrations that can send alerts.">
         {toolkits.length === 0 ? (
-          <EmptyState icon={Bell} title="No integrations connected" action={<Button asChild size="sm"><Link href="/dashboard/integrations">Connect an integration</Link></Button>}>
+          <EmptyState icon={Bell} title={data.any_connected ? "None of your integrations can send alerts" : "No integrations connected"} action={<Button asChild size="sm"><Link href="/dashboard/integrations">Connect an integration</Link></Button>}>
             Alerts start with a connected integration, such as Gmail.
           </EmptyState>
         ) : (

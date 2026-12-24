@@ -18,10 +18,13 @@ from src.database import async_session
 from src.models.db_models import WebChat, WebChatMessage
 from src.services import action_guard
 from src.services.conversations import SEARCH_LAST, best_matches
+from src.services.redis_client import redis_client
 from src.services.triggers.crypto import seal, unseal
 
 PAGE = 100
 GIVE_UP = timedelta(minutes=6)  # a reply this old was lost, e.g. the server restarted
+STOP_WAIT = 8                   # seconds a stopped reply gets to finish properly
+_stops: Dict[str, tuple] = {}   # chat id -> (its Stop, the task writing the reply)
 _running: set = set()           # keeps background tasks from being garbage collected
 
 
@@ -35,6 +38,7 @@ def _background(coro):
     task = asyncio.create_task(coro)
     _running.add(task)
     task.add_done_callback(_running.discard)
+    return task
 
 
 def _title(text: str) -> str:
@@ -121,14 +125,72 @@ async def send(user_id: str, text: str, chat_id: Optional[str] = None) -> Dict:
         s.add(message)
         await s.commit()
         saved, chat = _message(message), _chat(await _own(s, user_id, chat_id))
-    _background(_reply(user_id, chat_id, text, time.time()))
+    button = action_guard.Stop()
+    task = _background(_reply(user_id, chat_id, text, time.time(), button))
+    _stops[chat_id] = (button, task)
+    task.add_done_callback(lambda t: _stops.pop(chat_id, None) if _stops.get(chat_id, (None, None))[1] is t else None)
     return {**chat, "message": saved}
 
 
-async def _reply(user_id: str, chat_id: str, text: str, received_at: float):
+async def stop(user_id: str, chat_id: str) -> Dict:
+    """Stop the reply being written. Returns the chat as it is afterwards."""
+    async with async_session() as s:
+        replying = (await _own(s, user_id, chat_id)).replying_since
+    button, task = _stops.get(chat_id, (None, None))
+    if button:
+        button.press()
+        await asyncio.wait({task}, timeout=STOP_WAIT + 4)
+    elif replying:
+        await redis_client.set(f"webstop:{chat_id}", 1, ttl=60)  # another server may be writing it
+        for _ in range(STOP_WAIT * 2):
+            await asyncio.sleep(0.5)
+            if not await redis_client.get(f"webstop:{chat_id}"):
+                break
+        else:  # nobody is: that reply was lost, e.g. in a restart
+            async with async_session() as s:
+                lost = await s.execute(update(WebChat).where(WebChat.id == chat_id, WebChat.replying_since == replying).values(replying_since=None))
+                if lost.rowcount:
+                    s.add(WebChatMessage(chat_id=chat_id, role="assistant", created_at=utcnow(), content=seal(
+                        "Stopped. This reply was interrupted earlier, so please check whether anything was done.")))
+                await s.commit()
+    return await get(user_id, chat_id)
+
+
+async def _until_stopped(chat_id: str, button: action_guard.Stop):
+    while not button.pressed.is_set():
+        try:
+            await asyncio.wait_for(button.now.wait(), timeout=2)
+        except TimeoutError:
+            try:
+                if await redis_client.get(f"webstop:{chat_id}"):  # pressed through another server
+                    await redis_client.delete(f"webstop:{chat_id}")
+                    button.press()
+            except Exception:  # Redis is away; the button still works on this server
+                pass
+
+
+async def _answer(user_id: str, chat_id: str, text: str, received_at: float, button: action_guard.Stop) -> str:
     from src.services.agent_manager import agent_manager
+    work = _background(agent_manager.process_message(user_id, text, received_at, chat_id=chat_id, stop=button))
+    watch = asyncio.create_task(_until_stopped(chat_id, button))
     try:
-        reply = await agent_manager.process_message(user_id, text, received_at, chat_id=chat_id)
+        await asyncio.wait({work, watch}, return_when=asyncio.FIRST_COMPLETED)
+        if not work.done():
+            if not button.started:  # still queued behind another message
+                work.cancel()
+                return button.text()
+            await asyncio.wait({work}, timeout=STOP_WAIT)
+            if not work.done():  # the model isn't answering. No tool can run any more, so don't wait for it
+                work.add_done_callback(lambda t: t.cancelled() or t.exception())
+                return button.text()
+        return work.result()
+    finally:
+        watch.cancel()
+
+
+async def _reply(user_id: str, chat_id: str, text: str, received_at: float, button: action_guard.Stop):
+    try:
+        reply = await _answer(user_id, chat_id, text, received_at, button)
     except Exception as e:
         print(f"ERROR: Web chat reply failed: {type(e).__name__} {str(e)[:200]}")
         reply = "Sorry, I encountered an error. Please try again."

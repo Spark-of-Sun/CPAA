@@ -5,7 +5,8 @@ import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
 import { MessageCircleMore, PanelLeft, Plus } from "lucide-react"
 import { toast } from "sonner"
-import { api, ChatMessage, WebChat, WebChatPage } from "@/lib/api"
+import { api, ChatMessage, LinkingStatus, WebChat, WebChatPage } from "@/lib/api"
+import { recall, remember, useRemembered } from "@/lib/remember"
 import { useGuest } from "@/contexts/guest-context"
 import { useGreeting } from "@/hooks/use-greeting"
 import { BrandMark } from "@/components/brand"
@@ -47,13 +48,14 @@ function Chats() {
   const greeting = useGreeting()
   const { user } = useGuest()
 
-  const [chats, setChats] = useState<WebChat[]>([])
+  const [chats, setChats] = useRemembered<WebChat[]>("chats", [])
   const [open, setOpen] = useState<Open | null>(null)
   const [failed, setFailed] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({}) // unsent text stays with its chat
   const [sending, setSending] = useState<{ chat: string | null; text: string; became?: string } | null>(null)
-  const [verified, setVerified] = useState<boolean | null>(null) // null: not known yet; the server checks every message
+  const [verified, setVerified] = useState<boolean | null>(() => recall<LinkingStatus>("linking")?.linked ?? null) // null: not known yet; the server checks every message
   const [listOpen, setListOpen] = useState(false)
+  const [stopping, setStopping] = useState<string | null>(null)
 
   const scroller = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
@@ -81,13 +83,17 @@ function Chats() {
     const res = await api.getChats().catch(() => null)
     if (res?.ok) setChats((await res.json()).chats)
     else toast.error("Your chats couldn’t be listed.", { description: await failure(res) })
-  }, [])
+  }, [setChats])
 
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- the state is set when the reply arrives
   useEffect(() => { loadList() }, [loadList])
 
   useEffect(() => {
-    api.getLinkingStatus().then(async (res) => { if (res.ok) setVerified((await res.json()).linked) }).catch(() => {})
+    api.getLinkingStatus().then(async (res) => { 
+      if (!res.ok) return
+      const linking: LinkingStatus = await res.json()
+      remember("linking", linking)
+      setVerified(linking.linked)
+    }).catch(() => {})
   }, [])
 
   const load = useCallback(async (chat: string) => {
@@ -171,6 +177,20 @@ function Chats() {
     setSending(null)
   }
 
+  const stop = async (chat: string) => {
+    setStopping(chat)
+    const res = await api.stopChat(chat).catch(() => null)
+    if (!res?.ok) toast.error("Kai couldn’t be stopped.", { description: await failure(res) })
+    else {
+      const page: WebChatPage = await res.json()
+      setOpen((o) => o?.id === page.id ? {
+        ...o, replying: page.replying, awaiting: page.awaiting_approval,
+        messages: [...o.messages, ...page.messages.filter((m) => m.id > (o.messages.at(-1)?.id ?? 0))],
+      } : o)
+    }
+    setStopping((s) => (s === chat ? null : s))
+  }
+
   const showOlder = async () => {
     if (!shown) return
     const res = await api.getChat(shown.id, { before: shown.messages[0].id }).catch(() => null)
@@ -211,7 +231,8 @@ function Chats() {
     <Notice title="Verify your WhatsApp number to chat" action={<Button asChild size="sm"><Link href="/dashboard/whatsapp">Verify number</Link></Button>}>
       Kai only answers people with a verified number. Your chats here still won’t appear in WhatsApp.
     </Notice>
-  ) : <Composer value={draft} onChange={(v) => setDrafts((d) => ({ ...d, [id ?? ""]: v }))} onSend={() => send(draft, true)} busy={busy} focusKey={id} />
+  ) : <Composer value={draft} onChange={(v) => setDrafts((d) => ({ ...d, [id ?? ""]: v }))} onSend={() => send(draft, true)} busy={busy} focusKey={id}
+    onStop={shown?.replying ? () => stop(shown.id) : undefined} stopping={!!shown && stopping === shown.id} />
 
   return (
     <div className="flex h-full">
@@ -263,7 +284,7 @@ function Chats() {
                     <li className="flex items-center gap-3">
                       <BrandMark className="size-6" />
                       <span className="text-muted-foreground flex items-center gap-2 text-sm">
-                        Kai is thinking
+                        {shown && stopping === shown.id ? "Stopping" : "Kai is thinking"}
                         <span aria-hidden="true" className="flex gap-1">
                           {[0, 1, 2].map((i) => <span key={i} className="bg-primary size-1.5 rounded-full" style={{ animation: `typing-dot 1s ${i * 0.15}s infinite` }} />)}
                         </span>

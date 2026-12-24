@@ -21,9 +21,9 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from strands import ToolContext, tool
 
-MAX_TOOLS = int(os.getenv("MAX_TOOLS_PER_CALL", "6"))
-TOOL_TOKENS = int(os.getenv("MAX_TOOL_TOKENS", "2500"))
-FIND_TOOLS_LIMIT = 4
+MAX_TOOLS = int(os.getenv("MAX_TOOLS_PER_CALL", "16"))
+TOOL_TOKENS = int(os.getenv("MAX_TOOL_TOKENS", "10000"))
+FIND_TOOLS_LIMIT = 8
 MAX_APPS = 4
 STICKY_SECONDS = 10 * 60
 MIN_IMPLIED_SCORE = 2.0  # how well a message must match a tool when it names no app
@@ -211,6 +211,9 @@ class ToolIndex:
 _CLOCK = re.compile(r"\b\d{1,2}([:.]\d\d)?\s*(am|pm|a\.m|p\.m|o'?clock|baje)\b|\b([01]?\d|2[0-3]):[0-5]\d\b")
 _TOGETHER = re.compile(r"\b(with|saath|sath)\b")
 _BOOK = re.compile(r"\b(book|set ?up|arrange|fix|block|call|sync|catch[ -]?up|interview|meet|demo|standup|1:1)\b")
+_PLAN = re.compile(r"\b(schedule|book|set ?up|arrange|plan|invite)\b")
+_MOVE = re.compile(r"\b(move|shift|push|prepone|postpone|reschedule|bring forward|change)\b")
+_ADD_PERSON = re.compile(r"\b(add|invite|remove)\b.*\b(to|from)\b")
 _NOT_BOOKING = re.compile(r"\b(remind|reminder|yaad|task|to-?do)\b")
 
 
@@ -237,6 +240,11 @@ def relevant_apps(index: ToolIndex, text: str) -> Set[str]:
         apps.add("GMAIL")
     if not apps and "GOOGLECALENDAR" in index.by_app and is_booking(text) and _BOOK.search(text):
         apps.add("GOOGLECALENDAR")
+    if "GOOGLECALENDAR" in index.by_app and not _NOT_BOOKING.search(text):
+        if not apps and ((_MOVE.search(text) and _CLOCK.search(text)) or (_ADD_PERSON.search(text) and EMAIL_ADDRESS.search(text))):
+            apps.add("GOOGLECALENDAR")  # "move Team sync to 4 pm", "add asha@x.com to Team sync"
+        if "GOOGLEMEET" in apps and _CLOCK.search(text) and (_PLAN.search(text) or is_booking(text)):
+            apps = (apps - {"GOOGLEMEET"}) | {"GOOGLECALENDAR"}  # a calendar event comes with its own Meet link
     return apps
 
 
@@ -256,6 +264,12 @@ def choose(index: ToolIndex, message: str) -> List[str]:
                     hits = [ACTION_RULES["GMAIL"][0]]  # an address to write to: "email the plan to bob@x.com"
                 if app == "GOOGLECALENDAR" and is_booking(text) and all(len(r) > 2 for r in hits):
                     hits = [rules[0]] + hits  # "Meeting with Tara, Monday 3 PM": no action word, but it's a booking
+                if app == "GOOGLECALENDAR":
+                    change = next(r for r in rules if "reschedule" in r[0])
+                    if _MOVE.search(text) and not _PLAN.search(text.replace("reschedule", "")):
+                        hits = [change]  # not also the tool that makes a new event
+                    elif EMAIL_ADDRESS.search(text) and _ADD_PERSON.search(text) and not _CLOCK.search(text) and not _mentions(["new", "create", "schedule"], text):
+                        hits = [change]
                 names = [n for r in ([r for r in hits if len(r) < 3] or hits) for n in r[1]] or CORE_TOOLS[app]
                 names = [n for n in dict.fromkeys(names) if n in index.tools]
             else:

@@ -2,6 +2,7 @@
 
 import { CSSProperties, FormEvent, useCallback, useEffect, useRef, useState } from "react"
 import { api, Task, TaskPriority, TaskStatus } from "@/lib/api"
+import { recall, remember } from "@/lib/remember"
 import { appLabel } from "@/lib/apps"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { dueText, isOverdue, PRIORITY_TONE } from "@/lib/task-format"
@@ -26,8 +27,8 @@ const VIEWS: { value: TaskStatus; label: string }[] = [
 export default function TasksPage() {
   const { isGuest, requireAuth } = useGuest()
   const [view, setView] = useState<TaskStatus>("open")
-  const [tasks, setTasks] = useState<Task[]>([])
-  const [loading, setLoading] = useState(true)
+  const [tasks, setTasks] = useState<Task[]>(() => recall("tasks:open") ?? [])
+  const [loading, setLoading] = useState(() => !recall("tasks:open"))
   const [failed, setFailed] = useState(false)
   const [finishing, setFinishing] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -43,6 +44,7 @@ export default function TasksPage() {
     try {
       const res = await api.getTasks(asked)
       const next: Task[] | null = res.ok ? (await res.json()).tasks : null
+      if (next) remember(`tasks:${asked}`, next)
       if (asked !== current.current) return
       setFailed(!next)
       if (next) setTasks(next)
@@ -139,7 +141,7 @@ export default function TasksPage() {
 
       <div className="space-y-4">
         <Segmented label="Show tasks" value={view} options={VIEWS}
-          onChange={(s) => { if (s !== view) { setLoading(!isGuest); setTasks([]); setView(s) } }} />
+          onChange={(s) => { if (s !== view) { const had = recall<Task[]>(`tasks:${s}`); setLoading(!isGuest && !had); setTasks(had ?? []); setView(s) } }} />
 
         {loading ? (
           <Loading label="Loading tasks" />

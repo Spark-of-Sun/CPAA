@@ -125,18 +125,19 @@ setenv DATABASE_URL
 - **Bedrock elsewhere:** use the access keys of an IAM user that has only those permissions.
 - **Gemini:** `MODEL_PROVIDER=google`, `MODEL_ID=gemini-3.5-flash-lite` and `GEMINI_API_KEY`.
 
-`GEMINI_API_KEY` also powers alert ranking and knowledge search. Without it, ranking uses Bedrock Nova Micro
+`GEMINI_API_KEY` also powers alert ranking and knowledge search. Without it, ranking uses the Bedrock fallback
 and search uses Bedrock Titan, so those models need to be enabled too.
 
 **Optional settings**
 
 | Setting | Default | Meaning |
 |---|---|---|
+| `TRIGGER_FALLBACK_MODEL` | empty | Alerts are always rated on Google's free tier (needs `GEMINI_API_KEY`), whatever the chat uses. This Bedrock model steps in only when no Gemini model can answer. Empty: the chat's own model if that is on Bedrock, otherwise none. `off`: never |
 | `TRIGGER_BATCH_MINUTES` | 15 | How often waiting emails and messages are ranked |
 | `AGENT_MODE` | auto | `auto`, `multi` (always the team) or `single` |
 | `RATE_LIMIT_PER_MINUTE` | 100 | Dashboard and API requests per user |
 | `WHATSAPP_RATE_LIMIT_PER_MINUTE` | 30 | Messages per phone number |
-| `MAX_TOOLS_PER_CALL`, `MAX_TOOL_TOKENS`, `TOOL_RESULT_CHARS` | 6, 2500, 6000 | Limits that keep model calls small |
+| `MAX_TOOLS_PER_CALL`, `MAX_TOOL_TOKENS`, `TOOL_RESULT_CHARS` | 16, 10000, 24000 | Limits on what each model call contains. Too low, and Kai misses details |
 | `EMBEDDING_PROVIDER` | auto | Knowledge search: `gemini`, `bedrock` or `off` |
 | `AUDIT_RETENTION_DAYS`, `CONVERSATION_RETENTION_DAYS` | 365 | How long records are kept; the activity log never less than a year |
 | `KMS_DATA_KEY` | empty | Lock the encryption key with AWS KMS: `python -m src.services.triggers.crypto new-kms-key <key alias>` |

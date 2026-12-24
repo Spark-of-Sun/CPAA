@@ -5,7 +5,8 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { ExternalLink } from "lucide-react"
 import { toast } from "sonner"
-import { api, User, LinkingStatus } from "@/lib/api"
+import { api, Catalog, User, LinkingStatus } from "@/lib/api"
+import { recall, remember } from "@/lib/remember"
 import { whatsappUrl } from "@/lib/whatsapp"
 import { AppSidebar } from "@/components/app-sidebar"
 import { ErrorState, Loading } from "@/components/dashboard/page"
@@ -40,6 +41,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     loadUser()
     loadLinking()
   }, [loadUser, loadLinking])
+
+  // Get the integrations ready before their page is opened: they take the longest
+  useEffect(() => {
+    if (!user || user.isGuest || window.location.pathname === "/dashboard/integrations") return
+    const timer = setTimeout(async () => {
+      const get = async (key: string, request: () => Promise<Response>, pick: (body: any) => unknown) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (recall(key)) return
+        const res = await request().catch(() => null)
+        const value = res?.ok ? pick(await res.json().catch(() => ({}))) : null
+        if (value && !recall(key)) remember(key, value) // the page itself may have been faster
+      }
+      const list = (d: Catalog) => (d.total ? d : null)
+      await Promise.all([get("catalog", api.getCatalog, list), get("catalog:request", () => api.searchRequestable("", ""), list),
+        get("connected", api.getConnectedTools, (d) => d.tools)])
+    }, 1500) // after the page being looked at
+    return () => clearTimeout(timer)
+  }, [user])
 
   // The server sends people here when the sign-in provider can't be reached
   useEffect(() => {

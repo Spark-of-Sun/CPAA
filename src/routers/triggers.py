@@ -1,4 +1,5 @@
 """Trigger API: survey, settings, per-toolkit on/off, recent items, Composio webhook."""
+import asyncio
 import os
 from typing import Dict, List, Optional
 
@@ -41,6 +42,12 @@ async def _connected_toolkits(uid: str) -> List[str]:
     return result
 
 
+async def _alert_toolkits(connected: List[str]) -> List[str]:
+    """Only those that offer alerts"""
+    able = await asyncio.gather(*(trigger_service.can_alert(t) for t in connected))
+    return [t for t, ok in zip(connected, able) if ok]
+
+
 class SurveyAnswers(BaseModel):
     answers: Dict[str, str]
     toolkits: Dict[str, str] = {}
@@ -57,7 +64,7 @@ async def get_survey(user: dict = Depends(get_current_user_dep)):
     return {
         "choices": SURVEY_CHOICES,
         "questions": SURVEY_QUESTIONS,
-        "toolkits": await _connected_toolkits(uid),
+        "toolkits": await _alert_toolkits(await _connected_toolkits(uid)),
         "current": cfg.get("survey"),
         "toolkit_defaults": TOOLKIT_DEFAULTS,
     }
@@ -86,12 +93,14 @@ async def submit_survey(body: SurveyAnswers, user: dict = Depends(get_current_us
 async def get_settings(user: dict = Depends(get_current_user_dep)):
     uid = user.get("sub")
     tier, cfg = await tsettings.load(uid, await trigger_service._phone(uid))
+    connected = await _connected_toolkits(uid)
     return {
         "tier": tier,
         "settings": cfg,
         "limits": {"free": FREE_DEFAULTS, "pro": PRO_LIMITS},
         "pro_only": sorted(tsettings.PRO_ONLY_FIELDS),
-        "connected_toolkits": await _connected_toolkits(uid),
+        "connected_toolkits": await _alert_toolkits(connected),  # those that offer alerts
+        "any_connected": bool(connected),
         "mode": MODE,
     }
 

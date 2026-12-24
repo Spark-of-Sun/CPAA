@@ -58,6 +58,12 @@ async def send_message(chat_id: str, body: SendRequest, user: dict = Depends(get
     return await _send(user["sub"], body.text, chat_id)
 
 
+@router.post("/{chat_id}/stop")
+async def stop_reply(chat_id: str, user: dict = Depends(get_current_user_dep)):
+    """Stop the reply being written. Answers with the chat once it has stopped."""
+    return await _run(web_chats.stop(user["sub"], chat_id))
+
+
 @router.patch("/{chat_id}")
 async def rename_chat(chat_id: str, body: RenameRequest, user: dict = Depends(get_current_user_dep)):
     return await _run(web_chats.rename(user["sub"], chat_id, body.title))
