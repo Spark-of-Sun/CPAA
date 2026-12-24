@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from strands import tool
 
 from src.clock import utcnow
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import ActionItem
 from src.services import audit, conversations, knowledge, web_chats
 from src.services.triggers import store
@@ -170,7 +170,7 @@ async def list_tasks(user_id: str, status: str = "open", when: str = "all", limi
             q = q.where(due >= start, due < _day_start(today + timedelta(days=7), tz))
     rank = case((ActionItem.priority == "high", 0), (ActionItem.priority == "medium", 1), else_=2)
     q = q.order_by(ActionItem.due_at.asc().nulls_last(), rank, ActionItem.created_at.desc()).limit(limit)
-    async with async_session() as s:
+    async with read_session() as s:
         return [to_dict(r, tz) for r in (await s.execute(q)).scalars().all()]
 
 
@@ -373,7 +373,7 @@ class TaskScheduler:
 
     async def _tick(self):
         now = utcnow()
-        async with async_session() as s:
+        async with read_session() as s:
             due = (await s.execute(select(ActionItem).where(
                 ActionItem.status == "open", ActionItem.reminded_at.is_(None),
                 ActionItem.remind_at <= now, ActionItem.remind_at > now - MAX_LATE).limit(100))).scalars().all()

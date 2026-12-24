@@ -8,7 +8,7 @@ from typing import Optional, Dict
 from sqlalchemy import select
 from src.clock import utcnow
 from src.services.redis_client import redis_client
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import User
 
 
@@ -181,7 +181,7 @@ class WhatsAppLinkingService:
         if not phone:
             # Try from DB
             try:
-                async with async_session() as session:
+                async with read_session() as session:
                     result = await session.execute(
                         select(User).where(User.id == auth0_user_id)
                     )
@@ -223,7 +223,7 @@ class WhatsAppLinkingService:
         
         # Check database first
         try:
-            async with async_session() as session:
+            async with read_session() as session:
                 result = await session.execute(
                     select(User).where(User.id == auth0_user_id)
                 )
@@ -253,7 +253,7 @@ class WhatsAppLinkingService:
         failed = None
         # Check database first
         try:
-            async with async_session() as session:
+            async with read_session() as session:
                 result = await session.execute(
                     select(User).where(User.whatsapp_number == phone_number)
                 )
@@ -274,7 +274,7 @@ class WhatsAppLinkingService:
         """Check if phone is linked - check DB first"""
         # Check database first
         try:
-            async with async_session() as session:
+            async with read_session() as session:
                 result = await session.execute(
                     select(User).where(User.whatsapp_number == phone_number)
                 )

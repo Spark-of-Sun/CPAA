@@ -13,8 +13,7 @@ caching and the audit log work exactly as with one agent. Greetings and simple q
 reach a specialist, so they cost nothing extra.
 
 AGENT_MODE
-  auto    (default) one agent for requests about a single area, the team when a request spans
-          several. The team needs extra model calls, so this keeps simple requests cheap.
+  auto    (default) one agent with the tools of every connected app
   multi   always the team
   single  never the team
 """
@@ -43,7 +42,8 @@ EMAIL_STYLE = (
     "Writing emails: say only what the user told you, in warm, natural, complete sentences. Every statement must come from the user's words or a "
     "tool result. Don't add reasons, descriptions, praise, feelings, events, plans, promises, questions or wishes they didn't mention: \"tell him I "
     "like his painting\" says that they like the painting, not what it looks like, why, or when they saw it. Two or three sentences are "
-    "enough; a short email is better than an invented one. Exact wording if they give it. Subject: plain, from the same facts. Greeting (by "
+    "enough; a short email is better than an invented one. Write it as a normal email, not like a chat message: no asterisks, Markdown or \"Label: value\" lists, unless the user asks for a list. Put event details in a sentence, with the day and the user's "
+    "local time, never UTC. Exact wording if they give it. Subject: plain, from the same facts. Greeting (by "
     "name only if the user gave it), real line breaks, and the signature \"Kai, AI Agent of [user name]\" once, with no other name above it. "
     "If the address is missing or isn't a valid one (no @, no domain), don't correct or guess it: ask the user for it and don't call the send tool."
 )
@@ -81,7 +81,8 @@ def groups_for(index: ToolIndex, message: str) -> Set[str]:
 
 
 def use_team(groups: Set[str]) -> bool:
-    return mode() == "multi" or (mode() != "single" and len(groups) >= 2)
+    """One agent that sees all the tools handles a request across several apps better than several that each see a part"""
+    return mode() == "multi"
 
 
 def _recent_text(messages: List[Dict]) -> str:

@@ -10,10 +10,10 @@ from typing import List, Optional, Dict
 from composio import Composio
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.clock import utcnow
+from src.clock import stamp, utcnow
 from src.services import app_catalog, integration_requests
 from src.services.redis_client import redis_client
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import ToolConnection, User
 
 
@@ -398,7 +398,7 @@ class ComposioService:
     async def _get_connections_from_db(self, user_id: str) -> List[Dict]:
         """Get connections from database"""
         try:
-            async with async_session() as session:
+            async with read_session() as session:
                 result = await session.execute(
                     select(ToolConnection).where(
                         ToolConnection.user_id == user_id
@@ -412,8 +412,8 @@ class ComposioService:
                         "toolkit": c.toolkit,
                         "status": c.status,
                         "auth_config_id": c.auth_config_id or "",
-                        "connected_at": c.connected_at.isoformat() if c.connected_at else None,
-                        "last_used_at": c.last_used_at.isoformat() if c.last_used_at else None
+                        "connected_at": stamp(c.connected_at),
+                        "last_used_at": stamp(c.last_used_at)
                     }
                     for c in connections
                 ]
@@ -425,7 +425,7 @@ class ComposioService:
         """Disconnect a toolkit - revoke on Composio AND remove from DB. False if it is still connected."""
         # 1. Find the connection_id for this user+toolkit
         try:
-            async with async_session() as session:
+            async with read_session() as session:
                 result = await session.execute(
                     select(ToolConnection).where(
                         ToolConnection.user_id == user_id,

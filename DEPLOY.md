@@ -134,10 +134,10 @@ and search uses Bedrock Titan, so those models need to be enabled too.
 |---|---|---|
 | `TRIGGER_FALLBACK_MODEL` | empty | Alerts are always rated on Google's free tier (needs `GEMINI_API_KEY`), whatever the chat uses. This Bedrock model steps in only when no Gemini model can answer. Empty: the chat's own model if that is on Bedrock, otherwise none. `off`: never |
 | `TRIGGER_BATCH_MINUTES` | 15 | How often waiting emails and messages are ranked |
-| `AGENT_MODE` | auto | `auto`, `multi` (always the team) or `single` |
+| `AGENT_MODE` | auto | `auto` or `single` (one agent with the tools of every connected app), or `multi` (a coordinator with specialist agents) |
 | `RATE_LIMIT_PER_MINUTE` | 100 | Dashboard and API requests per user |
 | `WHATSAPP_RATE_LIMIT_PER_MINUTE` | 30 | Messages per phone number |
-| `MAX_TOOLS_PER_CALL`, `MAX_TOOL_TOKENS`, `TOOL_RESULT_CHARS` | 16, 10000, 24000 | Limits on what each model call contains. Too low, and Kai misses details |
+| `KAI_MAX_TOOLS`, `KAI_MAX_TOOL_TOKENS`, `KAI_RESULT_CHARS` | 30, 6000, 24000 | Limits on what each model call contains. Too low, and Kai misses details |
 | `EMBEDDING_PROVIDER` | auto | Knowledge search: `gemini`, `bedrock` or `off` |
 | `AUDIT_RETENTION_DAYS`, `CONVERSATION_RETENTION_DAYS` | 365 | How long records are kept; the activity log never less than a year |
 | `KMS_DATA_KEY` | empty | Lock the encryption key with AWS KMS: `python -m src.services.triggers.crypto new-kms-key <key alias>` |
@@ -167,6 +167,23 @@ docker compose up -d
 docker compose ps                            # all running, backend healthy
 curl -s http://localhost/api/health/details  # "status":"ok"
 ```
+
+### Database on the server (optional, faster)
+
+Neon is reached over the internet, and every request waits for it. `localdb.sh` runs PostgreSQL next to the backend instead and keeps a copy on Neon.
+
+```bash
+./localdb.sh setup     # copies everything, compares every table, switches. Kai is away for a minute or two
+./localdb.sh status    # what is in use, and the last updates of Neon
+./localdb.sh sync      # update Neon now
+./localdb.sh undo      # update Neon, then go back to using Neon
+```
+
+- Neon is updated every 30 minutes if something changed (`SYNC_MINUTES`), all or nothing. If the server's disk is lost, up to 30 minutes of data are lost with it.
+- The copy goes into its own Neon database, `cpaa_backup` (`NEON_BACKUP_DB`). The original is not changed. Anything else that uses the original, such as a development computer, no longer shares data with the server.
+- One file a day is kept for 7 days in the `db-backups` volume.
+- If setup fails, the site goes back to Neon by itself. The settings from before are in `.env.before-localdb`.
+- `docker compose down -v` deletes the database on the server. Leave out `-v`.
 
 ## 6. Public address
 

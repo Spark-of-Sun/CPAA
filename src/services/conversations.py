@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 
 from src.clock import utcnow
 from src.config import settings
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import ConversationMessage
 from src.services.triggers.crypto import seal, unseal
 
@@ -33,7 +33,7 @@ async def list_messages(user_id: str, limit: int = 50, before_id: Optional[int] 
     q = select(ConversationMessage).where(ConversationMessage.user_id == user_id)
     if before_id:
         q = q.where(ConversationMessage.id < before_id)
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(q.order_by(ConversationMessage.id.desc()).limit(limit))).scalars().all()
     return [{"id": r.id, "role": r.role, "content": unseal(r.content) or "(could not be decrypted)",
              "created_at": r.created_at.isoformat() + "Z"} for r in rows]

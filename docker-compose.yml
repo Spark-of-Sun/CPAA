@@ -22,6 +22,51 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+
+  # The database on this server, once ./localdb.sh setup has been run. Only reachable from the other containers.
+  postgres:
+    image: postgres:17-alpine
+    container_name: cpaa-postgres
+    profiles: ["localdb"]
+    restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    environment:
+      - POSTGRES_USER=cpaa
+      - POSTGRES_DB=cpaa
+      - POSTGRES_PASSWORD=${LOCAL_DB_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - cpaa-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U cpaa -d cpaa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # Updates the copy on Neon every 30 minutes
+  db-sync:
+    image: postgres:17-alpine
+    container_name: cpaa-db-sync
+    profiles: ["localdb"]
+    restart: unless-stopped
+    init: true
+    command: ["sh", "/db/sync.sh", "loop"]
+    environment:
+      - TZ=${TZ:-Asia/Kolkata}
+      - LOCAL_DB_PASSWORD=${LOCAL_DB_PASSWORD:-}
+      - NEON_DATABASE_URL=${NEON_DATABASE_URL:-}
+      - NEON_BACKUP_DB=${NEON_BACKUP_DB:-cpaa_backup}
+      - SYNC_MINUTES=${SYNC_MINUTES:-30}
+    volumes:
+      - ./docker/db:/db:ro
+      - db-backups:/backups
+    networks:
+      - cpaa-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   backend:
     build:
       context: .
@@ -33,6 +78,7 @@ services:
       - .env
     environment:
       - PORT=8000
+      - TZ=${TZ:-Asia/Kolkata}  # for the logs; each user's own time zone is in their settings
       - MODE=${MODE:-production}
       - AGENT_SESSION_DIR=/data/agent_sessions
       - REDIS_URL=redis://redis:6379
@@ -45,6 +91,9 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      postgres:
+        condition: service_healthy
+        required: false  # only with ./localdb.sh
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -184,6 +233,8 @@ services:
 
 volumes:
   redis-data:
+  postgres-data:
+  db-backups:
   agent-sessions:
   app-logs:
   elastic-data:

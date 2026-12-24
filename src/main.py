@@ -13,7 +13,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 warnings.filterwarnings("ignore", message="Inheritance class AiohttpClientSession")  # inside Google's own library
-warnings.filterwarnings("ignore", message="Use `streamable_http_client`")  # inside the tool library
 
 from src import logging_setup
 logging_setup.setup()

@@ -26,15 +26,15 @@ from strands.session.file_session_manager import FileSessionManager
 from strands.session.s3_session_manager import S3SessionManager
 from strands.agent.conversation_manager import SlidingWindowConversationManager
 from strands.tools.mcp import MCPClient
-from mcp.client.streamable_http import streamablehttp_client
 from composio import Composio
 from src.config import settings
 from src.services import action_guard, audit, availability, conversations, metrics, specialists
 from src.services.agent_tools import make_availability_tool, make_memory_tools, pick_local
 from src.services.token_saver import SlimTool, repair_history, trim_history
-from src.services.tool_router import ToolIndex, abilities, choose, last_used, note_used, select_tools
+from src.services.tool_router import ToolIndex, abilities, last_used, loadable, note_used, select_tools
 from src.services.action_guard import ActionGuard
 from src.services.composio_service import composio_service
+from src.services.mcp_transport import connect
 from src.services.memory_service import memory_service
 from src.services.redis_client import redis_client
 
@@ -102,6 +102,7 @@ def _with_inference_profile_prefix(model_id: str, region: str) -> str:
     """Nova/Claude on Bedrock must be called through a cross-region inference
     profile (e.g. 'apac.amazon.nova-pro-v1:0'); bare IDs fail with
     'on-demand throughput isn't supported'. Add the prefix for the region."""
+    model_id = model_id.strip().rstrip(".")  # a full stop copied along with the name makes AWS refuse it
     if model_id.startswith(("arn:", "apac.", "us.", "eu.", "global.")):
         return model_id
     r = region.lower()
@@ -126,7 +127,7 @@ def _init_bedrock_model(model_id: Optional[str] = None):
     # Use bounded retries and timeouts to prevent hanging on AWS throttles/quotas
     client_config = BotocoreConfig(
         retries={"max_attempts": 1, "mode": "standard"},
-        read_timeout=25,
+        read_timeout=180,  # a model that reasons before answering needs time
         connect_timeout=5,
     )
     session = _create_aws_boto_session()
@@ -288,16 +289,17 @@ ACTING
 - The user needs nobody else's permission for what they ask; writing to and inviting people for them is your job.
 - Sending, inviting, sharing, deleting and changes that affect others are held by the system, which asks the user yes or no. Don't ask yourself: call the tool and follow its "HELD FOR APPROVAL" result. Until they say yes it hasn't happened, so never say it has.
 - Find an item before changing or deleting it. If several match, ask which one.
-- Read each result before going on, and pass on real ids, links and times. If a call fails on its input, correct it and try once more; don't repeat the same call.
+- Take as many steps, tools and integrations as the job needs. Plan it, make lookups that don't depend on each other together, and carry real ids, links and times from one result into the next call.
+- If a call fails or finds nothing, work out why and try another way: corrected input, another tool, other words. Don't repeat the same call.
 
 ABILITIES
 - YOUR ABILITIES below is read from the user's real integrations. Go by it, not by earlier replies, when you act and when you describe yourself. Describe it in everyday words.
-- Only some tools are loaded. If an ability is listed but its tool isn't there, call find_tools before saying you can't. If it isn't listed, say so, and offer to connect an integration that would help.
+- Some tools are loaded; find_tools loads any other, for any connected integration. Use it before saying you can't. If nothing listed can do it, say so, and offer to connect an integration that would help.
 
 FACTS
 - Anything about emails, events, files, people or accounts must come from a tool result, the information below or the user. Never invent names, addresses, dates, links or results.
-- If a search finds nothing, try once more with other words or dates, then say so. You may answer general knowledge questions.
-- Work out "tomorrow" or "next Monday" from the local time below. Give tools and the user local times, never converted to UTC. If a date is truly ambiguous, ask.
+- If you still can't find something, say so. You may answer general knowledge questions.
+- Work out "tomorrow" or "next Monday" from the local time below. Every time you give a tool or write is the user's local time, never UTC, without a time zone label, unless they ask for another place's time. If a date is truly ambiguous, ask.
 
 THE USER
 - Use the facts below naturally, only when relevant. If a personal detail is missing, search the memory tool, then ask.
@@ -339,6 +341,7 @@ PROMPT_PARTS = {
 - Online meetings with no app named get a Google Meet link. New events come with one, so never create a separate Meet for them.
 - To move or change an event, find it and update that same event. Never create a second one. Keep its length when only the start changes.
 - Updating the attendees replaces the whole list, so include everyone who is already on it.
+- For the upcoming or next event, list the events from now on and take the first. Search by words only for words that would be in the event's title.
 - Asked what is on the calendar, look at the exact days they mean and list the events in order, with times. Say it when a day is free.""",
     "ZOOM": """ZOOM
 - Use Zoom only when the user names it. Give the join link after creating a meeting.
@@ -370,6 +373,7 @@ def _session_id(user_id: str, chat_id: str = "") -> str:
     return f"web-{chat_id}" if chat_id else "user-" + user_id.replace("|", "_").replace(":", "_")
 
 
+_GREETING = re.compile(r"^(hi+|hey+|hello|good (morning|afternoon|evening|night)|thanks?( you)?|thank u|bye)[\s!.]*$", re.I)  # nothing to do, so no tools
 _SMALL_TALK = re.compile(r"^(hi+|hey+|hello|hii+|good (morning|afternoon|evening|night)|thanks?( you)?|thank u|ok(ay)?|cool|great|nice|yes|no|yep|nope|bye|\U0001F44D|\U0001F64F)[\s!.?]*$", re.I)
 
 
@@ -378,14 +382,14 @@ def needs_facts(message: str) -> bool:
 
 
 def _build_prompt(model, fixed: str, changing: str):
-    """Fixed instructions first, then what changes per message. On Bedrock models with prompt
-    caching, a cache point after the fixed part means it isn't processed again on every call.
-    Other providers cache a repeated beginning by themselves.
-    BEDROCK_PROMPT_CACHE: auto (Claude and Nova), on, off."""
+    """What stays the same first, then what changes per message, such as the time. On Bedrock models with
+    prompt caching, a cache point in between means the tools and the first part aren't paid in full again on
+    every call. Other providers cache a repeated beginning by themselves.
+    BEDROCK_PROMPT_CACHE: auto (Claude, Nova and Ergo), on, off."""
     if isinstance(model, BedrockModel):
         mode = os.getenv("BEDROCK_PROMPT_CACHE", "auto").strip().lower()
         model_id = str(model.config.get("model_id", "")).lower()
-        if mode == "on" or (mode != "off" and ("anthropic.claude" in model_id or "amazon.nova" in model_id)):
+        if mode == "on" or (mode != "off" and ("anthropic.claude" in model_id or "amazon.nova" in model_id or "amazon.ergo" in model_id)):
             return [{"text": fixed}, {"cachePoint": {"type": "default"}}, {"text": changing}]
     return fixed + changing
 
@@ -414,6 +418,7 @@ class AgentManager:
         self._last_used: Dict[str, float] = {}
         # One agent run at a time per user (shared session files); different users run in parallel
         self._user_locks: Dict[str, asyncio.Lock] = {}
+        self._timing: Dict[str, Dict[str, float]] = {}  # of the message being answered, per user
         self.model = MODEL
 
         if self.composio_api_key:
@@ -466,9 +471,7 @@ class AgentManager:
                 pass
         if user_id not in self._mcp_clients:
             client = MCPClient(
-                lambda url=mcp_url, h=mcp_headers: streamablehttp_client(
-                    url=url, headers=h if h else None
-                )
+                lambda url=mcp_url, h=mcp_headers: connect(url, h)
             )
             client.__enter__()
             self._mcp_clients[user_id] = client
@@ -578,7 +581,7 @@ class AgentManager:
                 guard.free_slots = free_slots
             local_tools = local_tools + make_availability_tool(guard.free_slots, guard.tz)
 
-            system_prompt += self._prompt_block("YOUR ABILITIES", abilities(index, local_tools))
+            stable = self._prompt_block("YOUR ABILITIES", abilities(index, local_tools))
 
             model = self.model or MODEL
             # Strands' default retries throttles 6 times with 4s→64s backoff
@@ -586,16 +589,20 @@ class AgentManager:
             retry = lambda: ModelRetryStrategy(max_attempts=2, initial_delay=2, max_delay=4)
             local = {t.tool_name: t for t in local_tools}
             groups = specialists.groups_for(index, message)
-            mine = pick_local(message, local, last_used(user_id), bool(choose(index, message)), not needs_facts(message))
+            greeting = bool(_GREETING.match(message.strip()))
+            mine = pick_local(message, local, last_used(user_id), True, True) if greeting else local_tools
             if specialists.use_team(groups):
-                tools = specialists.make_specialists(user_id, model, index, system_prompt, guard, local, retry, groups)
+                tools = specialists.make_specialists(user_id, model, index, system_prompt + stable, guard, local, retry, groups)
                 fixed, parts = base_prompt + specialists.COORDINATOR_NOTE, [PROMPT_PARTS["add_task"]] if any(t.tool_name == "add_task" for t in mine) else []
             else:
-                tools = select_tools(user_id, message, index, local={n: t for n, t in local.items() if t not in mine}, hints=PROMPT_PARTS)
+                tools = [] if greeting else select_tools(user_id, message, index, local={n: t for n, t in local.items() if t not in mine},
+                                                         hints=PROMPT_PARTS, follow_up=needs_facts(message))
+                more = "" if greeting else loadable(index, [getattr(t, "tool_name", "") for t in tools], message)
+                if more:
+                    stable += self._prompt_block("MORE TOOLS YOU CAN LOAD WITH find_tools", more)
                 loaded = {index.app.get(getattr(t, "tool_name", ""), getattr(t, "tool_name", "")) for t in tools + mine}
                 fixed, parts = base_prompt, [text for key, text in PROMPT_PARTS.items() if key in loaded]
-            system_prompt = "\n\n" + "\n".join(parts) + system_prompt
-            system_prompt = _build_prompt(model, fixed, system_prompt)
+            system_prompt = _build_prompt(model, fixed + "\n\n" + "\n".join(parts) + stable, system_prompt)
 
             agent = Agent(
                 model=model,
@@ -612,8 +619,12 @@ class AgentManager:
             guard.stop.watch(agent)
             repair_history(agent.messages)
             trim_history(agent.messages)
+            asked = time.time()
             response = agent(message + note)
-            guard.add_usage(response.metrics.accumulated_usage)
+            m = response.metrics
+            guard.add_time(time.time() - asked, sum(t.total_time for t in m.tool_metrics.values()), m.cycle_count)
+            guard.cache_apart = isinstance(model, BedrockModel)
+            guard.add_usage(m.accumulated_usage)
             note_used(user_id, guard.used)
             return self._extract_response(response)
 
@@ -644,6 +655,7 @@ class AgentManager:
             self._last_used[user_id] = time.time()
             await self._close_idle_clients()
             started = time.time()
+            self._timing.pop(user_id, None)
             outcome = "error"
             try:
                 reply, ok = await self._process_message(user_id, message, received_at, chat_id, stop)
@@ -651,7 +663,13 @@ class AgentManager:
             finally:
                 took = time.time() - started
                 metrics.REPLY_SECONDS.labels(outcome).observe(took)
-                print(f"Reply took {took:.1f}s ({outcome})")
+                t = self._timing.pop(user_id, None) or {}
+                parts = [f"waiting for the message before {started - received_at:.1f}s"] if started - received_at >= 1 else []
+                if t:
+                    n = int(t["calls"])
+                    parts += [f"model {t['model']:.1f}s ({n} call{'' if n == 1 else 's'})", f"tools {t['tools']:.1f}s",
+                              f"everything else {max(took - t['model'] - t['tools'], 0):.1f}s"]
+                print(f"Reply written in {took:.1f}s ({outcome})" + (f": {', '.join(parts)}" if parts else ""))
             if not chat_id:  # web chats are saved by web_chats
                 await conversations.record(user_id, message, reply)
             return reply
@@ -726,6 +744,7 @@ class AgentManager:
                       "Otherwise just answer the new message.")
 
         guard = ActionGuard(user_id, await user_tz(user_id), message, done, conv, stop)
+        self._timing[user_id] = guard.timing
         await guard.begin()
         try:
             reply, ok = await self._agent_turn(user_id, message, extra, guard, turn_note, chat_id)

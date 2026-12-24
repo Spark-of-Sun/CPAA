@@ -10,11 +10,11 @@ import uuid
 from datetime import timedelta
 from typing import Dict, List, Optional
 
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, insert, literal, or_, select, true, update
 
 from src.clock import utcnow
 from src.config import settings
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import WebChat, WebChatMessage
 from src.services import action_guard
 from src.services.conversations import SEARCH_LAST, best_matches
@@ -80,7 +80,7 @@ async def _own(s, user_id: str, chat_id: str) -> WebChat:
 
 async def list_chats(user_id: str) -> List[Dict]:
     """Latest first."""
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(select(WebChat).where(WebChat.user_id == user_id)
                                 .order_by(WebChat.updated_at.desc()).limit(200))).scalars().all()
     return [_chat(c) for c in rows]
@@ -89,7 +89,7 @@ async def list_chats(user_id: str) -> List[Dict]:
 async def get(user_id: str, chat_id: str, after: int = 0, before: Optional[int] = None) -> Dict:
     """The chat with its latest messages, oldest first. after: only newer ones. before: the page of older ones."""
     from src.services.agent_manager import web_conv
-    async with async_session() as s:
+    async with read_session() as s:
         chat = await _own(s, user_id, chat_id)
         q = select(WebChatMessage).where(WebChatMessage.chat_id == chat_id, WebChatMessage.id > after)
         if before:
@@ -108,23 +108,30 @@ async def get(user_id: str, chat_id: str, after: int = 0, before: Optional[int] 
 async def send(user_id: str, text: str, chat_id: Optional[str] = None) -> Dict:
     """Save the user's message, in a new chat if none is given, and start on the reply."""
     now = utcnow()
-    async with async_session() as s:
-        if chat_id:
+    # The chat and the message are saved in one statement: a single trip to the database, and both or neither.
+    # It also means two quick sends can't both start a reply.
+    if chat_id:
+        chat = update(WebChat).where(
+            WebChat.id == chat_id, WebChat.user_id == user_id,
+            or_(WebChat.replying_since.is_(None), WebChat.replying_since < now - GIVE_UP)
+        ).values(replying_since=now, updated_at=now)
+    else:
+        chat = insert(WebChat).values(id=uuid.uuid4().hex, user_id=user_id, title=seal(_title(text)),
+                                      created_at=now, updated_at=now, replying_since=now)
+    chat = chat.returning(WebChat.id, WebChat.title).cte("chat")
+    sealed = seal(text)
+    message = insert(WebChatMessage).from_select(
+        ["chat_id", "role", "content", "created_at"],
+        select(chat.c.id, literal("user"), literal(sealed, WebChatMessage.content.type), literal(now, WebChatMessage.created_at.type)),
+    ).returning(WebChatMessage.id).cte("message")
+    async with read_session() as s:  # one statement needs no transaction around it
+        row = (await s.execute(select(chat.c.id, chat.c.title, message.c.id.label("message_id")).select_from(chat.join(message, true())))).first()
+        if not row:
             await _own(s, user_id, chat_id)
-            # One statement, so two quick sends can't both start a reply
-            claimed = await s.execute(update(WebChat).where(
-                WebChat.id == chat_id, or_(WebChat.replying_since.is_(None), WebChat.replying_since < now - GIVE_UP)
-            ).values(replying_since=now, updated_at=now))
-            if not claimed.rowcount:
-                raise ChatError(409, "Kai is still replying. Please wait a moment.")
-        else:
-            chat_id = uuid.uuid4().hex
-            s.add(WebChat(id=chat_id, user_id=user_id, title=seal(_title(text)), created_at=now, updated_at=now, replying_since=now))
-            await s.flush()
-        message = WebChatMessage(chat_id=chat_id, role="user", content=seal(text), created_at=now)
-        s.add(message)
-        await s.commit()
-        saved, chat = _message(message), _chat(await _own(s, user_id, chat_id))
+            raise ChatError(409, "Kai is still replying. Please wait a moment.")
+    chat_id = row.id
+    chat = _chat(WebChat(id=row.id, title=row.title, updated_at=now))
+    saved = _message(WebChatMessage(id=row.message_id, role="user", content=sealed, created_at=now))
     button = action_guard.Stop()
     task = _background(_reply(user_id, chat_id, text, time.time(), button))
     _stops[chat_id] = (button, task)
@@ -134,7 +141,7 @@ async def send(user_id: str, text: str, chat_id: Optional[str] = None) -> Dict:
 
 async def stop(user_id: str, chat_id: str) -> Dict:
     """Stop the reply being written. Returns the chat as it is afterwards."""
-    async with async_session() as s:
+    async with read_session() as s:
         replying = (await _own(s, user_id, chat_id)).replying_since
     button, task = _stops.get(chat_id, (None, None))
     if button:
@@ -201,6 +208,7 @@ async def _reply(user_id: str, chat_id: str, text: str, received_at: float, butt
             if chat.rowcount:  # not deleted in the meantime
                 s.add(WebChatMessage(chat_id=chat_id, role="assistant", content=seal(_for_web(reply)), created_at=now))
             await s.commit()
+        print(f"COMPLETE  web chat answered in {time.time() - received_at:.1f}s, from message received to reply saved")
     except Exception as e:
         print(f"ERROR: Web chat reply not saved: {type(e).__name__}")
 
@@ -224,7 +232,7 @@ async def remove(user_id: str, chat_id: str):
 
 async def search(user_id: str, chat_id: str, query: str) -> List[Dict]:
     """In this chat only."""
-    async with async_session() as s:
+    async with read_session() as s:
         await _own(s, user_id, chat_id)
         rows = (await s.execute(select(WebChatMessage).where(WebChatMessage.chat_id == chat_id)
                                 .order_by(WebChatMessage.id.desc()).limit(SEARCH_LAST))).scalars().all()

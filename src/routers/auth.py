@@ -8,7 +8,7 @@ from src.clock import utcnow
 from src.services.auth import PROVIDER, oauth, get_logout_url
 from src.services import audit
 from src.services.user_service import free_email
-from src.database import async_session
+from src.database import async_session, read_session
 from src.models.db_models import User
 from src.config import settings
 from sqlalchemy import func, select
@@ -51,7 +51,7 @@ async def _existing_account(user_id: str, email: str | None, verified) -> str:
     if the provider confirmed the address: otherwise anyone could claim someone else's account."""
     if not email or str(verified).lower() != "true":
         raise HTTPException(status_code=403, detail="Verify your email address first, then sign in again.")
-    async with async_session() as session:
+    async with read_session() as session:
         known = (await session.execute(select(User.id).where(func.lower(User.email) == email.lower()))).scalars().first()
     return known or user_id
 

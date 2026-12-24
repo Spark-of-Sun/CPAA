@@ -14,7 +14,8 @@ from typing import Dict, List, Optional, Set
 from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert
 
-from src.database import async_session
+from src.clock import stamp
+from src.database import async_session, read_session
 from src.models.db_models import IntegrationRequest, RequestedTool, ToolStatusHistory
 from src.services import app_catalog
 from src.services.redis_client import redis_client
@@ -33,9 +34,9 @@ class RequestError(ValueError):
 def _dict(r: IntegrationRequest, t: RequestedTool) -> Dict:
     """What the user who asked may see: their own details, and the tool's status and answer"""
     return {"id": r.id, "name": t.name, "slug": t.slug, "category": t.category, "status": t.status, "answer": t.answer,
-            "decided_at": t.decided_at.isoformat() if t.decided_at else None,
+            "decided_at": stamp(t.decided_at),
             "reason": r.reason, "website": r.website, "docs_url": r.docs_url, "importance": r.importance,
-            "frequency": r.frequency, "people": r.people, "source": r.source, "created_at": r.created_at.isoformat()}
+            "frequency": r.frequency, "people": r.people, "source": r.source, "created_at": stamp(r.created_at)}
 
 
 def _url(value: Optional[str]) -> Optional[str]:
@@ -91,7 +92,7 @@ async def create(user_id: str, name: str, *, reason: Optional[str] = None, websi
 
 
 async def list_for(user_id: str) -> List[Dict]:
-    async with async_session() as s:
+    async with read_session() as s:
         rows = (await s.execute(select(IntegrationRequest, RequestedTool).join(RequestedTool)
                                 .where(IntegrationRequest.user_id == user_id)
                                 .order_by(IntegrationRequest.id.desc()).limit(100))).all()
@@ -116,7 +117,7 @@ async def added_names() -> Set[str]:
     if cached is not None:
         return set(cached)
     try:
-        async with async_session() as s:
+        async with read_session() as s:
             rows = (await s.execute(select(RequestedTool.name, RequestedTool.slug).where(RequestedTool.status == "added"))).all()
         names = [n for row in rows for n in row if n]
     except Exception as e:
@@ -145,7 +146,7 @@ async def set_status(tool_id: int, status: str, answer: Optional[str] = None, by
 
 async def _cli(args: List[str]):
     if args[:1] == ["list"] and len(args) <= 2:
-        async with async_session() as s:
+        async with read_session() as s:
             rows = (await s.execute(text("SELECT * FROM integrations.demand WHERE CAST(:s AS text) IS NULL OR status = :s"),
                                     {"s": args[1] if len(args) == 2 else None})).mappings().all()
         print(f"{'ID':>5}  {'STATUS':<10} {'REQUESTS':>8} {'PEOPLE':>7} {'ESSENTIAL':>9}  TOOL")
@@ -154,7 +155,7 @@ async def _cli(args: List[str]):
                   + ("" if r["slug"] else "  (not on Composio)"))
         print(f"{len(rows)} tool(s)")
     elif len(args) == 2 and args[0] == "show" and args[1].isdigit():
-        async with async_session() as s:
+        async with read_session() as s:
             t = await s.get(RequestedTool, int(args[1]))
             if not t:
                 return print("No tool with that id")
@@ -169,7 +170,7 @@ async def _cli(args: List[str]):
         name = await set_status(int(args[1]), args[2], args[3] if len(args) == 4 else None, by=getpass.getuser())
         print(f"{name}: {args[2]}" if name else "No tool with that id")
         if name and args[2] == "added":
-            async with async_session() as s:
+            async with read_session() as s:
                 t = await s.get(RequestedTool, int(args[1]))
             if not t.slug or t.how == "setup":
                 print("Note: users can connect it only once its sign-in is set up in the Composio dashboard.")

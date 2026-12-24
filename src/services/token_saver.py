@@ -1,14 +1,17 @@
 """Keeps model calls small: shorter tool schemas, compact tool results, trimmed history."""
 import json
+from datetime import datetime
 import os
 import re
 from typing import Any, Dict, List
 
 from strands.types.tools import AgentTool
 
-RESULT_CHARS = int(os.getenv("TOOL_RESULT_CHARS", "24000"))  # about 6,000 tokens
+from src.clock import in_words
+
+RESULT_CHARS = int(os.getenv("KAI_RESULT_CHARS", "24000"))  # about 6,000 tokens
 OLD_RESULT_CHARS = 2000
-MAX_OPTIONAL = 40  # optional parameters described in full; the rest are only named
+MAX_OPTIONAL = 6  # further optional parameters that are described; the rest are only named
 # Always described in full, even where the app calls them optional: who, what and when. A guessed format fails.
 _KEY_PARAM = re.compile(r"recipient|attendee|invitee|guest|participant|(^|_)(to|cc|bcc|subject|title|summary|name|body|text|content|message|"
                         r"channel|start|end|due|date|time|datetime|duration|timezone|query|q)(_|$)", re.I)
@@ -44,18 +47,19 @@ def _slim(schema: Any, limit: int, defs: Dict, depth: int = 0) -> Any:
         if schema.get(key):
             out[key] = [_slim(o, limit, defs, depth + 1) for o in schema[key]]
     if "items" in schema:
-        out["items"] = _slim(schema["items"], 160, defs, depth + 1)
+        out["items"] = _slim(schema["items"], 90, defs, depth + 1)
     if isinstance(schema.get("properties"), dict):
         required = [r for r in schema.get("required") or [] if r in schema["properties"]]
         optional = [k for k in schema["properties"] if k not in required]
         if depth == 0:
             optional.sort(key=lambda k: not _KEY_PARAM.search(k))  # stable: otherwise in the app's order
-        keep = required + optional[:MAX_OPTIONAL]
-        out["properties"] = {k: _slim(schema["properties"][k], (400 if k in required or _KEY_PARAM.search(k) else 240) if depth == 0 else 160, defs, depth + 1) for k in keep}
+        shown = MAX_OPTIONAL + (sum(bool(_KEY_PARAM.search(k)) for k in optional) if depth == 0 else 0)
+        keep = required + optional[:shown]
+        out["properties"] = {k: _slim(schema["properties"][k], (240 if k in required or _KEY_PARAM.search(k) else 110) if depth == 0 else 90, defs, depth + 1) for k in keep}
         if required:
             out["required"] = required
-        if optional[MAX_OPTIONAL:]:
-            kinds = ((k, schema["properties"][k]) for k in optional[MAX_OPTIONAL:][:25])
+        if optional[shown:]:
+            kinds = ((k, schema["properties"][k]) for k in optional[shown:][:25])
             more = "Also accepts: " + ", ".join(f"{k} ({p['type']})" if isinstance(p, dict) and isinstance(p.get("type"), str) else k for k, p in kinds)
             out["description"] = f"{out['description']} {more}" if out.get("description") else more
     return out
@@ -74,7 +78,7 @@ class SlimTool(AgentTool):
         slim.setdefault("type", "object")
         slim.setdefault("properties", {})
         self.params = set(schema.get("properties") or {})
-        self._spec = {"name": spec["name"], "description": _short(spec.get("description"), 800), "inputSchema": {"json": slim}}
+        self._spec = {"name": spec["name"], "description": _short(spec.get("description"), 350), "inputSchema": {"json": slim}}
         self.tokens = len(json.dumps(self._spec)) // 4
         self.search_text = str(spec.get("description") or "")[:300]
 
@@ -149,6 +153,49 @@ def compact_result(result: Dict) -> Dict:
                else {"text": compact_text(json.dumps(b["json"], default=str))} if isinstance(b, dict) and "json" in b
                else b for b in result.get("content") or []]
     return {"toolUseId": result.get("toolUseId"), "status": result.get("status", "success"), "content": content}
+
+
+_TIME_FIELD = re.compile(r'(:\s*")(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:\d\d))"(?:(\s*,\s*"time_?zone"\s*:\s*")[^"]*")?', re.I)
+
+
+def local_times(text: str, tz) -> str:
+    """Times in a result as the user's own clock shows them. Apps often answer in UTC, and "2 PM (UTC)" helps nobody."""
+    def fix(m):
+        try:
+            when = datetime.fromisoformat(m.group(2)).astimezone(tz)
+        except (ValueError, OverflowError):
+            return m.group(0)
+        zone = f'{m.group(3)}{tz.key}"' if m.group(3) else ""
+        return f'{m.group(1)}{when.isoformat(timespec="seconds")}"{zone}'
+    return _TIME_FIELD.sub(fix, text)
+
+
+_TIME_IN_TEXT = re.compile(r"\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)(?![\w:])")
+
+
+def times_in_words(text: str, tz) -> str:
+    """For texts people read: "at 2026-12-28T14:00:00Z" becomes "at Mon, 28 Dec 2026, 7:30 PM\""""
+    def fix(m):
+        try:
+            return in_words(datetime.fromisoformat(m.group(0)), tz)
+        except (ValueError, OverflowError):
+            return m.group(0)
+    return _TIME_IN_TEXT.sub(fix, text or "")
+
+
+# ── email text for sending ──────────────────────────────────────────────────
+
+_MARKS = [(re.compile(r"^#{1,6} +", re.M), ""), (re.compile(r"\*\*(?=\S)(.+?)(?<=\S)\*\*"), r"\1"), (re.compile(r"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"), r"\1"),
+          (re.compile(r"^(\s*)\* +", re.M), r"\1- "), (re.compile(r"(?<![\w*])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?![\w*])"), r"\1"),
+          (re.compile(r"(?<!\w)_(?=[^\s_])([^_\n]+?)(?<=[^\s_])_(?!\w)"), r"\1"), (re.compile(r"`([^`\n]+)`"), r"\1"),
+          (re.compile(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)"), lambda m: m.group(2) if m.group(1) == m.group(2) else f"{m.group(1)}: {m.group(2)}")]
+
+
+def plain_email(text: str) -> str:
+    """Chat formatting shows up as stray asterisks in an email"""
+    for mark, plain in _MARKS:
+        text = mark.sub(plain, text)
+    return text
 
 
 # ── history ─────────────────────────────────────────────────────────────────
