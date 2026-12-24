@@ -93,7 +93,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </p>
           )}
 
-          <div key={pathname} className="anim-page mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8 lg:py-10">{children}</div>
+          {pathname === "/dashboard/chats" && !isGuest
+            ? <div className="h-[calc(100dvh-3.5rem)]">{children}</div> // the chat scrolls inside its own frame
+            : <div key={pathname} className="anim-page mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8 lg:py-10">{children}</div>}
         </SidebarInset>
       </SidebarProvider>
     </GuestProvider>

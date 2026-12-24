@@ -68,6 +68,15 @@ export const api = {
   addNote: (note: { space: NoteSpace; title: string; text: string }) => fetchAPI('/knowledge', { method: 'POST', body: JSON.stringify(note) }),
   deleteNote: (id: string) => fetchAPI(`/knowledge/${id}`, { method: 'DELETE' }),
 
+  // Web chats
+  getChats: () => fetchAPI('/chats'),
+  getChat: (id: string, page?: { after?: number; before?: number }) =>
+    fetchAPI(`/chats/${id}?${new URLSearchParams(Object.entries(page ?? {}).map(([k, v]) => [k, String(v)]))}`),
+  sendChat: (text: string, id?: string | null) =>
+    fetchAPI(id ? `/chats/${id}/messages` : '/chats', { method: 'POST', body: JSON.stringify({ text }) }),
+  renameChat: (id: string, title: string) => fetchAPI(`/chats/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
+  deleteChat: (id: string) => fetchAPI(`/chats/${id}`, { method: 'DELETE' }),
+
   // Chat history
   getConversations: (beforeId?: number) => fetchAPI(`/users/me/conversations?limit=50${beforeId ? `&before_id=${beforeId}` : ''}`),
   deleteConversations: () => fetchAPI('/users/me/conversations', { method: 'DELETE' }),
@@ -126,6 +135,8 @@ export type NoteSpace = 'company' | 'project';
 export type Note = { id: string; space: NoteSpace; title: string; text: string; created_at: string };
 export type KnowledgeHit = { space: NoteSpace | 'activity'; title: string; text: string; date: string; actor?: string; app?: string; url?: string };
 export type ChatMessage = { id: number; role: 'user' | 'assistant'; content: string; created_at: string };
+export type WebChat = { id: string; title: string; updated_at: string };
+export type WebChatPage = WebChat & { messages: ChatMessage[]; more: boolean; replying: boolean; awaiting_approval: boolean };
 export type AuditEntry = { id: number; action: string; target: string | null; outcome: string; created_at: string };
 export type Health = { status: 'ok' | 'degraded'; components: Record<'api' | 'database' | 'redis', 'up' | 'down'> };
 

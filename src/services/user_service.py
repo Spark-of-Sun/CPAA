@@ -1,9 +1,9 @@
 """User profiles, preferences and agent sessions (PostgreSQL)."""
-from datetime import datetime
 from typing import Dict, List, Optional
 
 from sqlalchemy import delete, func, select
 
+from src.clock import utcnow
 from src.database import async_session
 from src.models.db_models import AgentSession, ToolConnection, User
 
@@ -60,7 +60,7 @@ class UserService:
     async def record_activity(self, user_id: str) -> Optional[str]:
         """Count one chat message and return the user's name. Best effort: never blocks a reply."""
         try:
-            sid, now = session_id_for(user_id), datetime.utcnow()
+            sid, now = session_id_for(user_id), utcnow()
             async with async_session() as s:
                 u = await s.get(User, user_id)
                 if not u:

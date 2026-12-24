@@ -265,6 +265,10 @@ class TriggerService:
         """Alert on urgent items; queue the rest for the next chat or the daily summary."""
         from src.services import audit, knowledge, task_service
         full = {it["id"]: it.pop("full", "") for it in rated}
+        try:
+            await store.save_ratings(uid, rated)
+        except Exception as e:  # only for display; the alert still has to go out
+            tlog.warning(f"ratings not saved for {uid}: {type(e).__name__}")
         highs = []
         for it in rated:
             metrics.TRIGGER_ITEMS.labels(it["toolkit"], it["priority"]).inc()

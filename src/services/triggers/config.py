@@ -28,7 +28,7 @@ SURVEY_IDS = [q["id"] for q in SURVEY_QUESTIONS]
 # New items wait together and are ranked in one model call every BATCH_MINUTES (or sooner if
 # `size` are already waiting). An urgent item can therefore take that long to raise an alert;
 # the user's own exceptions (VIP senders, phrases) never wait.
-BATCH_MINUTES = float(os.getenv("TRIGGER_BATCH_MINUTES", "15"))
+BATCH_MINUTES = float(os.getenv("TRIGGER_BATCH_MINUTES") or 15)
 FREE_DEFAULTS = {
     "storage": {"item": {"count": 20, "minutes": 5}, "chat": {"count": 50, "minutes": 5}},
     "batch": {"size": 50, "minutes": BATCH_MINUTES},

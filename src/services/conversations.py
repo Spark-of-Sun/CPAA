@@ -1,11 +1,12 @@
 """Chat history in PostgreSQL (encrypted). The agent's working context is only the last
 10 messages; this is the long record behind it, searchable with search_chat_history."""
 import re
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Dict, List, Optional
 
 from sqlalchemy import delete, select
 
+from src.clock import utcnow
 from src.config import settings
 from src.database import async_session
 from src.models.db_models import ConversationMessage
@@ -17,7 +18,7 @@ SEARCH_LAST = 1000
 async def record(user_id: str, user_text: str, reply: str):
     """Best effort: a storage problem never blocks the reply."""
     try:
-        now = datetime.utcnow()
+        now = utcnow()
         async with async_session() as s:
             s.add(ConversationMessage(user_id=user_id, role="user", content=seal(user_text), created_at=now))
             await s.flush()  # keeps question before answer
@@ -39,9 +40,13 @@ async def list_messages(user_id: str, limit: int = 50, before_id: Optional[int] 
 
 
 async def search(user_id: str, query: str, limit: int = 8) -> List[Dict]:
+    return best_matches(await list_messages(user_id, SEARCH_LAST), query, limit)
+
+
+def best_matches(messages: List[Dict], query: str, limit: int = 8) -> List[Dict]:
     words = {w for w in re.findall(r"\w+", query.lower()) if len(w) > 2}
     scored = []
-    for m in await list_messages(user_id, SEARCH_LAST):
+    for m in messages:
         found = sum(1 for w in words if w in m["content"].lower())
         if found:
             scored.append((found, m["id"], m))
@@ -56,7 +61,7 @@ async def delete_all(user_id: str) -> int:
 
 
 async def purge_old():
-    cutoff = datetime.utcnow() - timedelta(days=settings.conversation_retention_days)
+    cutoff = utcnow() - timedelta(days=settings.conversation_retention_days)
     async with async_session() as s:
         await s.execute(delete(ConversationMessage).where(ConversationMessage.created_at < cutoff))
         await s.commit()

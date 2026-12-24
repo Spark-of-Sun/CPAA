@@ -1,7 +1,7 @@
 """SQLAlchemy database models"""
-from datetime import datetime
 from sqlalchemy import Column, String, DateTime, Boolean, JSON, ForeignKey, Text, Integer, Index, UniqueConstraint, CheckConstraint, func
 from sqlalchemy.orm import relationship
+from src.clock import utcnow
 from src.database import Base
 
 
@@ -22,8 +22,8 @@ class User(Base):
     preferences = Column(JSON, default=dict)
     
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
     last_active_at = Column(DateTime, nullable=True)
     
     # Status
@@ -50,7 +50,7 @@ class ToolConnection(Base):
     scopes = Column(JSON, default=list)
     
     # Timestamps
-    connected_at = Column(DateTime, default=datetime.utcnow)
+    connected_at = Column(DateTime, default=utcnow)
     expires_at = Column(DateTime, nullable=True)
     last_used_at = Column(DateTime, nullable=True)
     
@@ -74,8 +74,8 @@ class AgentSession(Base):
     message_count = Column(Integer, default=0)
     
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    last_activity_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    last_activity_at = Column(DateTime, default=utcnow)
     
     # Relationship
     user = relationship("User", back_populates="sessions")
@@ -102,7 +102,7 @@ class WhatsAppLinkingOTP(Base):
     used_at = Column(DateTime, nullable=True)
     
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
     expires_at = Column(DateTime, nullable=False)
 
 
@@ -119,8 +119,8 @@ class MCPConfig(Base):
     allowed_tools = Column(JSON, default=list)
     
     # Timestamps
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class UserTriggerSettings(Base):
@@ -135,8 +135,8 @@ class UserTriggerSettings(Base):
     tier = Column(String(20), nullable=False, default="free")  # free | pro
     settings = Column(JSON, nullable=False, default=dict)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
-    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class ActionItem(Base):
@@ -169,8 +169,8 @@ class ActionItem(Base):
     source_ref = Column(String(100), nullable=True)                  # trigger item id
     source_url = Column(Text, nullable=True)
 
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow, onupdate=utcnow)
     completed_at = Column(DateTime, nullable=True)
 
 
@@ -187,7 +187,7 @@ class AuditLog(Base):
     action = Column(String(100), nullable=False)   # login, tool.connect, agent.GMAIL_SEND_EMAIL, ...
     target = Column(String(255), nullable=True)
     outcome = Column(String(20), nullable=False)   # success | failed | held | cancelled
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class ConversationMessage(Base):
@@ -199,7 +199,32 @@ class ConversationMessage(Base):
     user_id = Column(String(255), nullable=False)
     role = Column(String(20), nullable=False)  # user | assistant
     content = Column(Text, nullable=False)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+
+
+class WebChat(Base):
+    """One chat on the website. title is encrypted."""
+    __tablename__ = "web_chats"
+    __table_args__ = (Index("ix_web_chats_user_id", "user_id", "updated_at"),)
+
+    id = Column(String(32), primary_key=True)
+    user_id = Column(String(255), nullable=False)
+    title = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
+    updated_at = Column(DateTime, nullable=False, default=utcnow)
+    replying_since = Column(DateTime, nullable=True)  # set while Kai works on a reply
+
+
+class WebChatMessage(Base):
+    """One message in a web chat. content is encrypted."""
+    __tablename__ = "web_chat_messages"
+    __table_args__ = (Index("ix_web_chat_messages_chat_id", "chat_id", "id"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(String(32), ForeignKey("web_chats.id", ondelete="CASCADE"), nullable=False)
+    role = Column(String(20), nullable=False)  # user | assistant
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 class KnowledgeItem(Base):
@@ -218,7 +243,7 @@ class KnowledgeItem(Base):
     data = Column(Text, nullable=False)
     model = Column(String(100), nullable=True)   # which model made the embedding
     embedding = Column(JSON(none_as_null=True), nullable=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    created_at = Column(DateTime, nullable=False, default=utcnow)
 
 
 # ── requested integrations (schema `integrations`, see src/services/integration_requests.py) ──
