@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react"
 import { api, KnowledgeHit, Note, NoteSpace } from "@/lib/api"
+import { recall, useRemembered } from "@/lib/remember"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { useGuest } from "@/contexts/guest-context"
 import { ConfirmDialog, EmptyState, ErrorState, Loading, PageHeader, Panel, RowList, Section, Status } from "@/components/dashboard/page"
@@ -17,8 +18,8 @@ const SPACE_LABEL = { company: "Company", project: "Project", activity: "Recent 
 
 export default function KnowledgePage() {
   const { isGuest, requireAuth } = useGuest()
-  const [notes, setNotes] = useState<Note[]>([])
-  const [loading, setLoading] = useState(true)
+  const [notes, setNotes] = useRemembered<Note[]>("notes", [])
+  const [loading, setLoading] = useState(() => !recall("notes"))
   const [failed, setFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [space, setSpace] = useState<NoteSpace>("company")
@@ -38,7 +39,7 @@ export default function KnowledgePage() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [setNotes])
 
   useEffect(() => {
     if (isGuest) setLoading(false)

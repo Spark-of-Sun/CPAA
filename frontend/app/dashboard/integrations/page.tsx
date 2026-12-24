@@ -3,6 +3,7 @@
 import { CSSProperties, ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { api, AppRequest, Catalog, CatalogApp, Tool } from "@/lib/api"
+import { recall, remember, useRemembered } from "@/lib/remember"
 import { appLabel } from "@/lib/apps"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { POPULAR_APPS } from "@/lib/popular-apps"
@@ -104,15 +105,15 @@ function AppGrid<T extends Listed>({ title, apps, card, total, onMore, loading }
 
 export default function AppsPage() {
   const { isGuest, requireAuth } = useGuest()
-  const [connected, setConnected] = useState<Tool[] | null>(isGuest ? [] : null)
+  const [connected, setConnected] = useRemembered<Tool[] | null>("connected", isGuest ? [] : null)
   const [failed, setFailed] = useState(false)
-  const [requests, setRequests] = useState<AppRequest[]>([])
-  const [emailAlerts, setEmailAlerts] = useState(false)
-  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [requests, setRequests] = useRemembered<AppRequest[]>("requests", [])
+  const [emailAlerts, setEmailAlerts] = useRemembered("email-alerts", false)
+  const [catalog, setCatalog] = useRemembered<Catalog | null>("catalog", null)
   const [search, setSearch] = useState("")
   const [category, setCategory] = useState("")
   const [view, setView] = useState<View>("all")
-  const [more, setMore] = useState<Pick<Catalog, "apps" | "matches">>({ apps: [], matches: 0 }) // on request
+  const [more, setMore] = useState<Pick<Catalog, "apps" | "matches">>(() => recall("catalog:request") ?? { apps: [], matches: 0 }) // on request
   const [loadingMore, setLoadingMore] = useState(false)
   const [moreFailed, setMoreFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -138,7 +139,7 @@ export default function AppsPage() {
     } catch {
       setFailed(true)
     }
-  }, [])
+  }, [setConnected, setEmailAlerts, setRequests])
 
   useEffect(() => {
     if (!isGuest) load()
@@ -148,8 +149,8 @@ export default function AppsPage() {
     api.getCatalog()
       .then(async (res) => (res.ok ? ((await res.json()) as Catalog) : null))
       .catch(() => null)
-      .then((all) => setCatalog(all?.total ? all : FALLBACK))
-  }, [])
+      .then((all) => setCatalog((old) => (all?.total ? all : old ?? FALLBACK)))
+  }, [setCatalog])
 
   // The apps on request are too many to load at once, so the server searches them
   useEffect(() => {
@@ -157,6 +158,7 @@ export default function AppsPage() {
     const timer = setTimeout(async () => {
       const res = await api.searchRequestable(search, category).catch(() => null)
       const next: Catalog = res?.ok ? await res.json() : { apps: [], matches: 0, total: 0, categories: [] }
+      if (res?.ok && !search && !category) remember("catalog:request", next)
       if (turn === latest.current) {
         setMore(next)
         setMoreFailed(!res?.ok)

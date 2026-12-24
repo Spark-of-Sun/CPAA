@@ -3,6 +3,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 import httpx
 from datetime import datetime, timezone
 from typing import List, Optional, Dict
@@ -25,6 +26,8 @@ class ComposioService:
         self.client: Optional[Composio] = None
         if self.api_key:
             self.client = Composio(api_key=self.api_key)
+        self._shown: tuple = ([], 0.0)  # the catalogue as last shown, and when it was read
+        self._renewing: Optional[asyncio.Task] = None
     
     async def fetch_auth_configs(self, strict: bool = False) -> List[Dict]:
         """
@@ -148,6 +151,26 @@ class ComposioService:
         apps = await app_catalog.load(self.client)
         ready = {c["toolkit"] for c in await self.fetch_auth_configs() if c.get("status") == "ENABLED"}
         return app_catalog.open_or_request(apps, ready, await integration_requests.added_names())
+
+    async def catalog_page(self) -> List[Dict]:
+        """The catalogue for showing: answered from memory and renewed in the background, so nobody waits for Composio."""
+        apps, at = self._shown
+        if not apps:
+            return await self._renew_catalog()
+        if time.time() - at > 300 and (self._renewing is None or self._renewing.done()):
+            self._renewing = asyncio.create_task(self._renew_catalog())
+        return apps
+
+    async def _renew_catalog(self) -> List[Dict]:
+        try:
+            apps = await self.catalog()
+        except Exception as e:
+            if not self._shown[0]:
+                raise
+            print(f"WARNING: Integration list not renewed: {type(e).__name__}")
+            apps = []
+        self._shown = (apps or self._shown[0], time.time())
+        return self._shown[0]
 
     async def _create_auth_config(self, app: Dict) -> Optional[str]:
         """First time anyone picks this app: set up its sign-in. No user's credentials are stored in it."""

@@ -6,9 +6,12 @@ from typing import Any, Dict, List
 
 from strands.types.tools import AgentTool
 
-RESULT_CHARS = int(os.getenv("TOOL_RESULT_CHARS", "6000"))  # about 1,500 tokens
-OLD_RESULT_CHARS = 300
-MAX_OPTIONAL = 6  # optional parameters described in full; the rest are only named
+RESULT_CHARS = int(os.getenv("TOOL_RESULT_CHARS", "24000"))  # about 6,000 tokens
+OLD_RESULT_CHARS = 2000
+MAX_OPTIONAL = 40  # optional parameters described in full; the rest are only named
+# Always described in full, even where the app calls them optional: who, what and when. A guessed format fails.
+_KEY_PARAM = re.compile(r"recipient|attendee|invitee|guest|participant|(^|_)(to|cc|bcc|subject|title|summary|name|body|text|content|message|"
+                        r"channel|start|end|due|date|time|datetime|duration|timezone|query|q)(_|$)", re.I)
 
 
 # ── tool schemas ────────────────────────────────────────────────────────────
@@ -41,16 +44,19 @@ def _slim(schema: Any, limit: int, defs: Dict, depth: int = 0) -> Any:
         if schema.get(key):
             out[key] = [_slim(o, limit, defs, depth + 1) for o in schema[key]]
     if "items" in schema:
-        out["items"] = _slim(schema["items"], 40, defs, depth + 1)
+        out["items"] = _slim(schema["items"], 160, defs, depth + 1)
     if isinstance(schema.get("properties"), dict):
         required = [r for r in schema.get("required") or [] if r in schema["properties"]]
         optional = [k for k in schema["properties"] if k not in required]
+        if depth == 0:
+            optional.sort(key=lambda k: not _KEY_PARAM.search(k))  # stable: otherwise in the app's order
         keep = required + optional[:MAX_OPTIONAL]
-        out["properties"] = {k: _slim(schema["properties"][k], (120 if k in required else 60) if depth == 0 else 40, defs, depth + 1) for k in keep}
+        out["properties"] = {k: _slim(schema["properties"][k], (400 if k in required or _KEY_PARAM.search(k) else 240) if depth == 0 else 160, defs, depth + 1) for k in keep}
         if required:
             out["required"] = required
         if optional[MAX_OPTIONAL:]:
-            more = "Also accepts: " + ", ".join(optional[MAX_OPTIONAL:][:25])
+            kinds = ((k, schema["properties"][k]) for k in optional[MAX_OPTIONAL:][:25])
+            more = "Also accepts: " + ", ".join(f"{k} ({p['type']})" if isinstance(p, dict) and isinstance(p.get("type"), str) else k for k, p in kinds)
             out["description"] = f"{out['description']} {more}" if out.get("description") else more
     return out
 
@@ -64,11 +70,11 @@ class SlimTool(AgentTool):
         self.mcp_tool = getattr(tool, "mcp_tool", None)
         spec = tool.tool_spec
         schema = spec["inputSchema"]["json"] if "json" in spec["inputSchema"] else spec["inputSchema"]
-        slim = _slim(schema, 140, {**(schema.get("$defs") or {}), **(schema.get("definitions") or {})})
+        slim = _slim(schema, 280, {**(schema.get("$defs") or {}), **(schema.get("definitions") or {})})
         slim.setdefault("type", "object")
         slim.setdefault("properties", {})
         self.params = set(schema.get("properties") or {})
-        self._spec = {"name": spec["name"], "description": _short(spec.get("description"), 200), "inputSchema": {"json": slim}}
+        self._spec = {"name": spec["name"], "description": _short(spec.get("description"), 800), "inputSchema": {"json": slim}}
         self.tokens = len(json.dumps(self._spec)) // 4
         self.search_text = str(spec.get("description") or "")[:300]
 
@@ -131,7 +137,7 @@ def compact_text(text: str, limit: int = RESULT_CHARS) -> str:
         return text if len(text) <= limit else text[:limit] + "…(cut)"
     if not isinstance(data, (dict, list)):
         return text
-    for chars, items in ((4000, 50), (1500, 50), (600, 50), (250, 50), (120, 50), (120, 25), (80, 15), (80, 5)):
+    for chars, items in ((8000, 100), (4000, 50), (1500, 50), (600, 50), (250, 50), (120, 50), (120, 25), (80, 15), (80, 5)):
         out = json.dumps(_prune(data, chars, items), ensure_ascii=False, separators=(",", ":"), default=str)
         if len(out) <= limit:
             return out
@@ -146,6 +152,37 @@ def compact_result(result: Dict) -> Dict:
 
 
 # ── history ─────────────────────────────────────────────────────────────────
+
+def repair_history(messages: List[Dict]):
+    """Models refuse a history that starts with a tool call, or has a call without its result. Trimming a long
+    turn or a restart in the middle of one can leave that behind."""
+    def ids(m: Dict, kind: str) -> set:
+        return {b[kind].get("toolUseId") for b in m.get("content") or [] if isinstance(b, dict) and kind in b}
+
+    def without(m: Dict, kind: str) -> List[Dict]:
+        left = [b for b in m.get("content") or [] if not (isinstance(b, dict) and kind in b)]
+        return [{**m, "content": left}] if any("text" in b for b in left) else []
+
+    out: List[Dict] = []
+    n = 0
+    while n < len(messages):
+        m, after = messages[n], messages[n + 1] if n + 1 < len(messages) else {}
+        n += 1
+        if ids(m, "toolUse"):
+            if after.get("role") == "user" and ids(m, "toolUse") == ids(after, "toolResult"):
+                new, n = [m, after], n + 1
+            else:
+                new = without(m, "toolUse")
+        elif ids(m, "toolResult"):
+            new = without(m, "toolResult")
+        else:
+            new = [m]
+        if new and new[0].get("role") == "assistant" and (not out or (ids(new[0], "toolUse") and out[-1].get("role") == "assistant")):
+            out.append({"role": "user", "content": [{"text": "(Earlier messages are left out.)"}]})
+        out += new
+    if out != messages:
+        messages[:] = out
+
 
 def trim_history(messages: List[Dict]):
     """Earlier turns' tool results were already answered: keep only their beginning (with the ids)."""

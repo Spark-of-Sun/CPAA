@@ -29,7 +29,7 @@ async def list_available_toolkits():
 @router.get("/catalog")
 async def search_catalog(q: str = "", category: str = "", access: str = "", offset: int = 0, limit: int = 48):
     """Every app, most used first. access: open (connect right away) or request; empty for both"""
-    apps = await composio_service.catalog()
+    apps = await composio_service.catalog_page()
     found = [a for a in app_catalog.search(apps, q[:80], category[:80]) if access in ("", a["access"])]
     offset, limit = max(0, offset), max(1, min(limit, 1000))
     page = [{k: v for k, v in a.items() if k not in ("schemes", "managed")} for a in found[offset:offset + limit]]

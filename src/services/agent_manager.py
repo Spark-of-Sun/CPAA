@@ -31,7 +31,7 @@ from composio import Composio
 from src.config import settings
 from src.services import action_guard, audit, availability, conversations, metrics, specialists
 from src.services.agent_tools import make_availability_tool, make_memory_tools, pick_local
-from src.services.token_saver import SlimTool, trim_history
+from src.services.token_saver import SlimTool, repair_history, trim_history
 from src.services.tool_router import ToolIndex, choose, last_used, note_used, select_tools
 from src.services.action_guard import ActionGuard
 from src.services.composio_service import composio_service
@@ -199,7 +199,7 @@ def _init_claude_model(model_id: Optional[str] = None):
     try:
         model = AnthropicModel(
             model_id=chosen_model_id,
-            max_tokens=4096,
+            max_tokens=8192,
             client_args=client_args,
         )
         print(f"LLM Active: Anthropic Claude [{chosen_model_id}]")
@@ -208,7 +208,7 @@ def _init_claude_model(model_id: Optional[str] = None):
         print(f"WARNING: Anthropic Model load failed ({e}), falling back to {DEFAULT_CLAUDE_MODEL_ID}")
         return AnthropicModel(
             model_id=DEFAULT_CLAUDE_MODEL_ID,
-            max_tokens=4096,
+            max_tokens=8192,
             client_args=client_args,
         )
 
@@ -311,13 +311,15 @@ PROMPT_PARTS = {
     "GMAIL": "EMAIL: send complete emails directly; draft only if asked. Include meeting links, but not meeting passwords unless asked. "
              + specialists.EMAIL_STYLE,
     "GOOGLECALENDAR": "CALENDAR: just create the event, with everyone invited as attendees; the system checks calendars and tells you if the time is "
-                      "taken. Then offer the free times it gives. Online meetings with no app named get a Google Meet link.",
+                      "taken. Then offer the free times it gives. Online meetings with no app named get a Google Meet link; "
+                      "new events come with one, so never create a separate Meet. To move or change an event, find it and update that event; never create "
+                      "a second one. Updating attendees replaces the list, so include everyone already on it.",
     "ZOOM": "ZOOM: leave out alternative hosts unless asked (an empty value fails; they must be licensed users on the same account).",
     "add_task": "TASKS: to-dos and reminders are tasks; the calendar is for events. Find a task with list_tasks before changing it. Never show task ids.",
 }
 
 
-MAX_FACTS = 6
+MAX_FACTS = 12
 
 
 def web_conv(user_id: str, chat_id: str) -> str:
@@ -566,6 +568,8 @@ class AgentManager:
             )
             
 
+            guard.stop.watch(agent)
+            repair_history(agent.messages)
             trim_history(agent.messages)
             response = agent(message + note)
             guard.add_usage(response.metrics.accumulated_usage)
@@ -586,19 +590,22 @@ class AgentManager:
 
     # ─── Process Message ────────────────────────────────────────────────────
 
-    async def process_message(self, user_id: str, message: str, received_at: Optional[float] = None, chat_id: str = "") -> str:
+    async def process_message(self, user_id: str, message: str, received_at: Optional[float] = None, chat_id: str = "",
+                              stop: Optional[action_guard.Stop] = None) -> str:
         """Process a user message (received_at: when it reached us, before any queueing; chat_id: a web chat, which keeps its own history). Messages from the same user queue up; other users run in parallel."""
         lock = self._user_locks.setdefault(user_id, asyncio.Lock())
         if lock.locked():
             print(f"{user_id[-8:]} already has a message running; queued")
         received_at = received_at or time.time()
         async with lock, redis_client.shared_lock(f"agent:{user_id}"):
+            if stop:
+                stop.started = True
             self._last_used[user_id] = time.time()
             await self._close_idle_clients()
             started = time.time()
             outcome = "error"
             try:
-                reply, ok = await self._process_message(user_id, message, received_at, chat_id)
+                reply, ok = await self._process_message(user_id, message, received_at, chat_id, stop)
                 outcome = "ok" if ok else "error"
             finally:
                 took = time.time() - started
@@ -608,11 +615,12 @@ class AgentManager:
                 await conversations.record(user_id, message, reply)
             return reply
 
-    async def _process_message(self, user_id: str, message: str, received_at: float, chat_id: str = "") -> Tuple[str, bool]:
+    async def _process_message(self, user_id: str, message: str, received_at: float, chat_id: str = "", stop: Optional[action_guard.Stop] = None) -> Tuple[str, bool]:
         """One user message: settle any held action first, then run the agent. Returns (reply, ok)."""
         from src.services.task_service import user_tz
         from src.services.user_service import user_service
         conv = web_conv(user_id, chat_id) if chat_id else user_id
+        stop = stop or action_guard.Stop()
         if chat_id:
             name = ((await user_service.get_user(user_id)) or {}).get("name")
         else:
@@ -645,7 +653,7 @@ class AgentManager:
             answer = action_guard.parse_answer(message)
             names = ", ".join(action_guard.title_of(h["tool"]) for h in pending)
             if answer == "yes":
-                results = await self._run_approved(user_id, pending)
+                results = await self._run_approved(user_id, pending, stop)
                 fallback = "\n".join(
                     f"{'✅ Done' if r['ok'] else '⚠️ Could not confirm this worked'}: {action_guard.title_of(r['tool'])}"
                     for r in results)
@@ -676,10 +684,12 @@ class AgentManager:
                     + "\nIf the new message corrects them, call the tool again with the corrected details. "
                       "Otherwise just answer the new message.")
 
-        guard = ActionGuard(user_id, await user_tz(user_id), message, done, conv)
+        guard = ActionGuard(user_id, await user_tz(user_id), message, done, conv, stop)
         await guard.begin()
         try:
             reply, ok = await self._agent_turn(user_id, message, extra, guard, turn_note, chat_id)
+            if stop.pressed.is_set():
+                return stop.text(), True
             if ok and not (guard.held or guard.actions or guard.changed or waiting) and action_guard.claims_held(reply):
                 print("reply claims an action was prepared, but no tool was called; trying once more")
                 reply, ok = await self._agent_turn(
@@ -687,6 +697,8 @@ class AgentManager:
                     "is nothing to approve yet. Call the tool for this request now.]", chat_id)
                 if ok and not (guard.held or guard.actions or guard.changed) and action_guard.claims_held(reply):
                     reply = "I couldn't prepare that, so nothing was sent or changed. Please ask me again."
+            if stop.pressed.is_set():
+                return stop.text(), True
             reply = reply.strip()
             if action_guard.is_internal(reply):
                 print("reply repeated internal instructions; replaced")
@@ -715,7 +727,8 @@ class AgentManager:
                 return "I couldn't prepare that action for your approval, so nothing was sent or changed. Please try again.", False
             for h in guard.held:
                 await audit.record(user_id, f"agent.{h['tool']}", outcome="held")
-            text = "" if reply.strip(".*_") == action_guard.HELD or action_guard.claims_done(reply) else reply
+            did = guard.changed or any(a["outcome"] == "success" and not action_guard.is_read_only(a["tool"]) for a in guard.actions)
+            text = "" if reply.strip(".*_") == action_guard.HELD or action_guard.claims_done(reply) or (not did and action_guard.says_i_did(reply)) else reply
             return (text + "\n\n" if text else "") + action_guard.render(guard.held), True
         if guard.clash_text and action_guard.claims_done(reply):
             return guard.clash_text, True  # it said "booked", but the booking was stopped
@@ -729,21 +742,32 @@ class AgentManager:
     def _prompt_block(title: str, body: str) -> str:
         return f"\n\n{title}\n{body}"
 
-    async def _run_approved(self, user_id: str, held: list) -> list:
+    async def _run_approved(self, user_id: str, held: list, stop: action_guard.Stop) -> list:
         """Run exactly the arguments the user approved, without going through the model."""
         def run(url, headers):
             out = []
             client = self._get_or_create_mcp_client(user_id, url, headers)
             for h in held:
+                title = action_guard.title_of(h["tool"])
+                if stop.pressed.is_set():
+                    out.append({"tool": h["tool"], "ok": False, "text": "Not done: the user pressed Stop."})
+                    continue
+                stop.running[title] = title
                 try:
                     res = client.call_tool_sync(f"approved-{uuid.uuid4().hex}", h["mcp_name"], h["args"])
                     metrics.TOOL_CALLS.labels(h["tool"].split("_")[0].lower(), "failed" if action_guard.result_failed(res) else "success").inc()
+                    if action_guard.result_failed(res):
+                        print(f"ERROR: Approved {h['tool']} was refused: {action_guard.failure_reason(res)}")
                     out.append({"tool": h["tool"], "ok": not action_guard.result_failed(res),
-                                "text": action_guard.result_text(res)[:1500]})
+                                "text": action_guard.result_text(res)[:3000]})
+                    if out[-1]["ok"]:
+                        stop.did.append(title)
                 except Exception as e:  # never retried: it may have gone through
                     print(f"ERROR: Approved {h['tool']} failed: {type(e).__name__} {str(e)[:200]}")
                     out.append({"tool": h["tool"], "ok": False,
                                 "text": "No confirmation was received. It may or may not have gone through."})
+                    stop.unsure.append(title)
+                stop.running.pop(title, None)
             return out
 
         try:
@@ -773,7 +797,7 @@ class AgentManager:
 
         # Only the facts that fit this message; the memory tool can search for more
         if not note and needs_facts(message):
-            facts = [str(m.get("memory") or m.get("text") or "")[:200] for m in await memory_service.search_memories(user_id, message[:500], MAX_FACTS)]
+            facts = [str(m.get("memory") or m.get("text") or "")[:400] for m in await memory_service.search_memories(user_id, message[:500], MAX_FACTS)]
             facts = [f for f in facts if f]
             if facts:
                 system_prompt += self._prompt_block("FACTS ABOUT THE USER", "\n".join(f"- {f}" for f in facts))
@@ -796,7 +820,7 @@ class AgentManager:
 
         session_manager = await asyncio.to_thread(self._get_session_manager, user_id, chat_id)
         conversation_manager = SlidingWindowConversationManager(
-            window_size=10, should_truncate_results=True
+            window_size=40, should_truncate_results=True
         )
 
         try:
@@ -813,6 +837,8 @@ class AgentManager:
             return reply, True
 
         except Exception as e:
+            if guard.stop.pressed.is_set():
+                return "", False
             error_msg = str(e)
             print(f"ERROR: Agent error: {error_msg}")
             import traceback; traceback.print_exc()

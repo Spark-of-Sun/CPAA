@@ -74,6 +74,7 @@ export const api = {
     fetchAPI(`/chats/${id}?${new URLSearchParams(Object.entries(page ?? {}).map(([k, v]) => [k, String(v)]))}`),
   sendChat: (text: string, id?: string | null) =>
     fetchAPI(id ? `/chats/${id}/messages` : '/chats', { method: 'POST', body: JSON.stringify({ text }) }),
+  stopChat: (id: string) => fetchAPI(`/chats/${id}/stop`, { method: 'POST' }),
   renameChat: (id: string, title: string) => fetchAPI(`/chats/${id}`, { method: 'PATCH', body: JSON.stringify({ title }) }),
   deleteChat: (id: string) => fetchAPI(`/chats/${id}`, { method: 'DELETE' }),
 

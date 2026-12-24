@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react"
 import Link from "next/link"
 import { api, LinkingStatus } from "@/lib/api"
+import { recall, useRemembered } from "@/lib/remember"
 import { errorText, NETWORK_ERROR } from "@/lib/errors"
 import { whatsappUrl } from "@/lib/whatsapp"
 import { useGuest } from "@/contexts/guest-context"
@@ -83,7 +84,7 @@ const COUNTRIES: Country[] = [
 
 export default function WhatsAppPage() {
   const { isGuest, requireAuth, refreshLinking } = useGuest()
-  const [status, setStatus] = useState<LinkingStatus | null>(null)
+  const [status, setStatus] = useRemembered<LinkingStatus | null>("linking", null)
   const [selectedCountry, setSelectedCountry] = useState<Country>(COUNTRIES[0])
   const [localPhone, setLocalPhone] = useState("")
   const [countryOpen, setCountryOpen] = useState(false)
@@ -92,7 +93,7 @@ export default function WhatsAppPage() {
   const [otp, setOtp] = useState("")
   const [step, setStep] = useState<"phone" | "otp">("phone")
   const [loading, setLoading] = useState(false)
-  const [pageLoading, setPageLoading] = useState(true)
+  const [pageLoading, setPageLoading] = useState(() => !recall("linking"))
   const [resendCooldown, setResendCooldown] = useState(0)
   const [linkCode, setLinkCode] = useState("")
   const [failed, setFailed] = useState(false)
@@ -107,7 +108,7 @@ export default function WhatsAppPage() {
     } finally {
       setPageLoading(false)
     }
-  }, [])
+  }, [setStatus])
 
   useEffect(() => {
     if (isGuest) setPageLoading(false)
@@ -151,7 +152,7 @@ export default function WhatsAppPage() {
       }
     }, 5000)
     return () => clearInterval(timer)
-  }, [linkCode])
+  }, [linkCode, setStatus])
 
   const getLinkCode = async () => {
     if (isGuest) {

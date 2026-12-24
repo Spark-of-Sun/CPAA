@@ -1,13 +1,15 @@
 "use client"
 
 import { useEffect, useRef } from "react"
-import { ArrowUp } from "lucide-react"
+import { ArrowUp, Loader2, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 export const MAX_LENGTH = 4000
 
-export function Composer({ value, onChange, onSend, busy, focusKey }: {
-  value: string; onChange: (v: string) => void; onSend: () => void; busy: boolean; focusKey: string | null
+export function Composer({ value, onChange, onSend, onStop, stopping, busy, focusKey }: {
+  value: string; onChange: (v: string) => void; onSend: () => void
+  /** Given while Kai is replying: Send becomes Stop */
+  onStop?: () => void; stopping?: boolean; busy: boolean; focusKey: string | null
 }) {
   const box = useRef<HTMLTextAreaElement>(null)
 
@@ -33,7 +35,13 @@ export function Composer({ value, onChange, onSend, busy, focusKey }: {
         }}
         aria-label="Message Kai" placeholder="Message Kai"
         className="placeholder:text-muted-foreground max-h-[200px] flex-1 resize-none bg-transparent px-2 py-1.5 leading-relaxed outline-none" />
-      <Button type="submit" size="icon" aria-label="Send" disabled={busy || !value.trim()} className="rounded-xl"><ArrowUp /></Button>
+      {onStop ? (
+        <Button type="button" size="icon" aria-label={stopping ? "Stopping" : "Stop Kai"} title={stopping ? "Stopping" : "Stop"} disabled={stopping} onClick={onStop} className="rounded-xl">
+          {stopping ? <Loader2 className="animate-spin" /> : <Square className="size-3.5 fill-current" />}
+        </Button>
+      ) : (
+        <Button type="submit" size="icon" aria-label="Send" disabled={busy || !value.trim()} className="rounded-xl"><ArrowUp /></Button>
+      )}
     </form>
   )
 }
