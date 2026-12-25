@@ -200,6 +200,17 @@ def plain_email(text: str) -> str:
 
 # ── history ─────────────────────────────────────────────────────────────────
 
+def drop_reasoning(messages: List[Dict], keep_encrypted: bool = False):
+    """A model's private notes from earlier turns mean nothing to another model, which refuses the whole chat over them.
+    No model needs them once a turn is finished. keep_encrypted: only for the model that gets its own notes back."""
+    for m in messages:
+        content = m.get("content") or []
+        left = [b for b in content if not (isinstance(b, dict) and "reasoningContent" in b
+                                           and not (keep_encrypted and "redactedContent" in b["reasoningContent"]))]
+        if len(left) < len(content):
+            m["content"] = left or [{"text": "(No answer was given.)"}]  # an empty message is refused too
+
+
 def repair_history(messages: List[Dict]):
     """Models refuse a history that starts with a tool call, or has a call without its result. Trimming a long
     turn or a restart in the middle of one can leave that behind."""
