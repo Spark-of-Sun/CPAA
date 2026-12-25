@@ -2,7 +2,7 @@
 Agent Manager - Strands Agents SDK with Composio MCP
 Supports 4 LLM Providers:
   1. AWS Bedrock (apac.amazon.nova-pro-v1:0 / amazon.nova-pro-v1:0 / Claude on Bedrock)
-  2. Google Gemini (gemini-3.5-flash-lite)
+  2. Google Gemini (free models with backups, see gemini_chain.py)
   3. Anthropic Claude (claude-sonnet-4-5 / claude-haiku-4-5)
   4. OpenAI (gpt-4o / gpt-4o-mini)
 """
@@ -18,7 +18,6 @@ from typing import Optional, Dict, Any, Set, Tuple
 import boto3
 from botocore.config import Config as BotocoreConfig
 from strands import Agent, ModelRetryStrategy
-from strands.models.gemini import GeminiModel
 from strands.models.bedrock import BedrockModel
 from strands.models.openai import OpenAIModel
 from strands.models.anthropic import AnthropicModel
@@ -34,6 +33,7 @@ from src.services.token_saver import SlimTool, drop_reasoning, repair_history, t
 from src.services.tool_router import ToolIndex, abilities, last_used, loadable, note_used, select_tools
 from src.services.action_guard import ActionGuard
 from src.services.composio_service import composio_service
+from src.services.gemini_chain import GeminiChain, chat_models
 from src.services.mcp_transport import connect
 from src.services.memory_service import memory_service
 from src.services.redis_client import redis_client
@@ -79,7 +79,6 @@ _patch_bedrock_redacted_reasoning()
 
 # Models & Provider Default Configuration
 DEFAULT_BEDROCK_MODEL_ID = "apac.amazon.nova-pro-v1:0"
-DEFAULT_GEMINI_MODEL_ID = "gemini-3.5-flash-lite"
 DEFAULT_CLAUDE_MODEL_ID = "claude-sonnet-4-5"
 DEFAULT_OPENAI_MODEL_ID = "gpt-4o"
 
@@ -160,23 +159,11 @@ def _init_google_model(model_id: Optional[str] = None):
         or getattr(settings, "google_api_key", None)
         or None
     )
-    chosen_model_id = (
-        model_id
-        or os.getenv("MODEL_ID")
-        or settings.get_effective_model_id()
-    )
-    # Avoid carrying over Bedrock/OpenAI/Claude model IDs into Gemini
-    if not chosen_model_id or any(k in chosen_model_id.lower() for k in ["nova", "amazon", "apac.", "bedrock", "gpt-", "o1-", "claude"]):
-        chosen_model_id = DEFAULT_GEMINI_MODEL_ID
-
-    client_args = {"api_key": api_key} if api_key else None
-    try:
-        model = GeminiModel(model_id=chosen_model_id, client_args=client_args)
-        print(f"LLM Active: Google Gemini [{chosen_model_id}]")
-        return model
-    except Exception as e:
-        print(f"WARNING: Google Model load failed ({e}), falling back to {DEFAULT_GEMINI_MODEL_ID}")
-        return GeminiModel(model_id=DEFAULT_GEMINI_MODEL_ID, client_args=client_args)
+    # Most reliable free model first, the others as backups. MODEL_ID isn't used here: GEMINI_CHAT_MODELS sets the list.
+    models = chat_models(model_id or "")
+    model = GeminiChain(models, {"api_key": api_key} if api_key else None)
+    print(f"LLM Active: Google Gemini [{models[0]}]" + (f", backups: {', '.join(models[1:])}" if models[1:] else ""))
+    return model
 
 
 def _init_claude_model(model_id: Optional[str] = None):
@@ -760,7 +747,8 @@ class AgentManager:
                     "is nothing to approve yet. Call the tool for this request now.]", chat_id)
                 if ok and not (guard.held or guard.actions or guard.changed) and action_guard.claims_held(reply, message):
                     reply = "I couldn't prepare that, so nothing was sent or changed. Please ask me again."
-            model_id = str((getattr(self.model or MODEL, "config", None) or {}).get("model_id", ""))
+            active = self.model or MODEL
+            model_id = " ".join(getattr(active, "models", None) or [str((getattr(active, "config", None) or {}).get("model_id", ""))])
             if ok and not (guard.held or guard.actions or guard.changed or stop.pressed.is_set()) and action_guard.uses_model_name(reply, model_id):
                 print("reply used the model's own name; trying once more")
                 again, fine = await self._agent_turn(
