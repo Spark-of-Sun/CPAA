@@ -123,7 +123,7 @@ setenv DATABASE_URL
 
 - **Bedrock on AWS:** enable the model in the Bedrock console, attach an IAM role to the server that allows `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`, and leave both `AWS_…KEY` values empty.
 - **Bedrock elsewhere:** use the access keys of an IAM user that has only those permissions.
-- **Gemini:** `MODEL_PROVIDER=google`, `MODEL_ID=gemini-3.5-flash-lite` and `GEMINI_API_KEY`.
+- **Gemini:** `MODEL_PROVIDER=google` and `GEMINI_API_KEY`. The most reliable free model answers first; if it is overloaded or out of quota, up to six others take over. `MODEL_ID` isn't used.
 
 `GEMINI_API_KEY` also powers alert ranking and knowledge search. Without it, ranking uses the Bedrock fallback
 and search uses Bedrock Titan, so those models need to be enabled too.
@@ -133,6 +133,8 @@ and search uses Bedrock Titan, so those models need to be enabled too.
 | Setting | Default | Meaning |
 |---|---|---|
 | `TRIGGER_FALLBACK_MODEL` | empty | Alerts are always rated on Google's free tier (needs `GEMINI_API_KEY`), whatever the chat uses. This Bedrock model steps in only when no Gemini model can answer. Empty: the chat's own model if that is on Bedrock, otherwise none. `off`: never |
+| `GEMINI_CHAT_MODELS` | seven free models | Gemini models for the chat, in the order they are tried, separated by commas (at most 7) |
+| `TRIGGER_GEMINI_MODELS` | seven free models | Gemini models that rank alerts, in the order they are tried, separated by commas (at most 7) |
 | `TRIGGER_BATCH_MINUTES` | 15 | How often waiting emails and messages are ranked |
 | `AGENT_MODE` | auto | `auto` or `single` (one agent with the tools of every connected app), or `multi` (a coordinator with specialist agents) |
 | `RATE_LIMIT_PER_MINUTE` | 100 | Dashboard and API requests per user |

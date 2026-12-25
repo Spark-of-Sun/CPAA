@@ -22,9 +22,11 @@ from src.services.triggers import store
 from src.services.triggers.config import CHOICE_TO_PRIORITY, PRIORITIES, SURVEY_QUESTIONS, TOOLKIT_DEFAULTS
 from src.services.triggers.log import tlog
 
-GEMINI_MODELS = [m.strip() for m in os.getenv(
-    "TRIGGER_GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-flash-lite-latest,gemini-3.1-flash-lite"
-).split(",") if m.strip()]
+# Simplest free model first, the smartest last: rating is easy, and this leaves the free quota of the model
+# the chat tries first (gemini_chain.py) to the chat
+FREE_MODELS = ("gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3-flash-preview,gemini-3.6-flash,gemini-3.8-flash,"
+               "gemini-4-hydrogen,gemini-helium")
+GEMINI_MODELS = [m.strip() for m in (os.getenv("TRIGGER_GEMINI_MODELS", "").strip() or FREE_MODELS).split(",") if m.strip()][:7]
 TIMEOUT_SECONDS = float(os.getenv("TRIGGER_RATER_TIMEOUT", "20"))
 COOLDOWN_SECONDS = 300
 PER_CALL = 25  # items in one model call; more would run out of time or output tokens
@@ -47,6 +49,8 @@ def fallback_model() -> str:
     chosen = os.getenv("TRIGGER_FALLBACK_MODEL", "").strip()
     if chosen.lower() in ("off", "none"):
         return ""
+    if "gemini" in chosen.lower():  # this one is called on Bedrock; Gemini models belong in TRIGGER_GEMINI_MODELS
+        chosen = ""
     if chosen:
         return chosen
     from src.services.agent_manager import MODEL, BedrockModel
@@ -56,7 +60,7 @@ def fallback_model() -> str:
 def describe() -> str:
     """For the startup log"""
     key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
-    return f"{f'Google free tier [{GEMINI_MODELS[0]}]' if key and GEMINI_MODELS else 'no Google key'}, fallback {fallback_model() or 'none'}"
+    return f"{f'Google free tier [{', '.join(GEMINI_MODELS)}]' if key and GEMINI_MODELS else 'no Google key'}, fallback {fallback_model() or 'none'}"
 
 
 # ── prompt ──────────────────────────────────────────────────────────────────
