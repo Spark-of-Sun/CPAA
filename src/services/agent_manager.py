@@ -30,7 +30,7 @@ from composio import Composio
 from src.config import settings
 from src.services import action_guard, audit, availability, conversations, metrics, specialists
 from src.services.agent_tools import make_availability_tool, make_memory_tools, pick_local
-from src.services.token_saver import SlimTool, repair_history, trim_history
+from src.services.token_saver import SlimTool, drop_reasoning, repair_history, trim_history
 from src.services.tool_router import ToolIndex, abilities, last_used, loadable, note_used, select_tools
 from src.services.action_guard import ActionGuard
 from src.services.composio_service import composio_service
@@ -618,6 +618,8 @@ class AgentManager:
             
 
             guard.stop.watch(agent)
+            # Ergo encrypts its notes and gets them back; after a change of model they have to go
+            drop_reasoning(agent.messages, keep_encrypted=isinstance(model, BedrockModel) and "amazon.ergo" in str(model.config.get("model_id", "")))
             repair_history(agent.messages)
             trim_history(agent.messages)
             asked = time.time()
