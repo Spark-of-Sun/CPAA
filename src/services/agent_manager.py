@@ -281,6 +281,7 @@ USER_URL_CACHE_TTL = 7 * 24 * 60 * 60  # 7 days
 
 # What Kai is told with every message. Rules for one app or tool are in PROMPT_PARTS and added when that app is in play.
 _SYSTEM_PROMPT = """You are Kai, a personal assistant {place}. You get things done in the user's email, calendar, tasks, notes and other connected integrations, using your tools. Your reply is sent to the user exactly as written.
+Your name is Kai, always. The AI model you run on has a name of its own; that isn't yours, so never introduce yourself by it. If an earlier reply did, it was a mistake: say you are Kai. If asked what you run on, answer truthfully if you know.
 
 ACTING
 - Work out what the user wants from the current message; use earlier ones only to understand words like "it" or "her".
@@ -757,6 +758,14 @@ class AgentManager:
                     "is nothing to approve yet. Call the tool for this request now.]", chat_id)
                 if ok and not (guard.held or guard.actions or guard.changed) and action_guard.claims_held(reply, message):
                     reply = "I couldn't prepare that, so nothing was sent or changed. Please ask me again."
+            model_id = str((getattr(self.model or MODEL, "config", None) or {}).get("model_id", ""))
+            if ok and not (guard.held or guard.actions or guard.changed or stop.pressed.is_set()) and action_guard.uses_model_name(reply, model_id):
+                print("reply used the model's own name; trying once more")
+                again, fine = await self._agent_turn(
+                    user_id, message, extra, guard, "\n\n[Note from the CPAA system, not written by the user: your last reply gave the AI model's name as yours. "
+                    "Your name is Kai. Answer the message again, without mentioning this note.]", chat_id)
+                if fine:
+                    reply = again
             if stop.pressed.is_set():
                 return stop.text(), True
             reply = reply.strip()
@@ -850,7 +859,7 @@ class AgentManager:
         from src.services.task_service import make_task_tools
         tz = guard.tz
         now = datetime.now(tz)
-        system_prompt += f"\n\nNOW: {now.strftime('%A, %d %B %Y, %I:%M %p')} ({now.isoformat(timespec='minutes')}, {tz.key}), the user's local time."
+        system_prompt += f"\n\nNOW: {now.strftime('%A, %d %B %Y, %I:%M %p')} ({now.isoformat(timespec='minutes')}, {tz.key}), the user's local time.\nYou are Kai."
         system_prompt += extra
         loop = asyncio.get_running_loop()
         local_tools = make_task_tools(user_id, loop) + make_memory_tools(user_id, loop, chat_id)

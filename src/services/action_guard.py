@@ -180,6 +180,12 @@ def claims_held(text: str, message: str = "") -> bool:
         _TYPED_EMAIL.search(text) and _ASKS_YES.search(text) and not _WANTS_TEXT.search(re.sub(r"\S+@\S+", "", message)))
 
 
+def uses_model_name(text: str, model_id: str) -> bool:
+    """"I'm Ergo": the assistant introduces itself with the name of the model it runs on, read from the model's id"""
+    names = [w for w in re.split(r"[^a-z]+", model_id.lower()) if len(w) > 3 and w not in ("global", "amazon", "anthropic", "google", "openai", "lite", "flash", "model")]
+    return bool(names) and bool(re.search(rf"\b(?:I['\u2019]m|I am|my name is|this is|call me)\W{{1,4}}(?:amazon |google )?(?:{'|'.join(names)})\b", text, re.I))
+
+
 def is_internal(text: str) -> bool:
     """Tool instructions meant for the model, repeated in its reply"""
     return any(k in text for k in ("HELD FOR APPROVAL", "WRONG FORMAT:", "NOT BOOKED:", "ALREADY DONE:"))
