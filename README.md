@@ -20,7 +20,7 @@ is called **Kai**.
 
 ## What it does
 
-- **Apps:** users search everything Composio offers. The 500 most used apps (`APP_CATALOG_LIMIT`) are open to all, and the rest are available on request. They search by name or category, and connect on the dashboard or by writing "connect Spotify" on WhatsApp. Sign-in is set up automatically the first time an app is chosen. Tools that aren't listed can be requested too.
+- **Apps:** users search everything Composio offers. 500 hand-picked apps (`src/services/open_apps.txt`, at most `APP_CATALOG_LIMIT`) are open to all, and the rest are available on request. They search by name or category, and connect on the dashboard or by writing "connect Spotify" on WhatsApp. Sign-in is set up automatically the first time an app is chosen. Tools that aren't listed can be requested too.
 - **Approval first:** sending, inviting, sharing and deleting wait for your *yes*. This is enforced in code.
 - **Scheduling:** checks calendars before booking and suggests free times when there is a clash.
 - **Tasks:** added in chat or on the dashboard, or found in your emails. Reminders arrive on WhatsApp.
