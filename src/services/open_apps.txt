@@ -1,0 +1,85 @@
+# The apps anyone can connect right away, best first. Chosen by hand from Composio's whole catalogue:
+# its "most used" order is only real for the first 200 or so; after that it is alphabetical.
+# One line may hold several slugs. Unknown slugs and apps that need developer credentials are skipped.
+
+# Everyday work
+gmail googlecalendar googledrive googledocs googlesheets googletasks googlemeet googleslides googlephotos google_maps
+outlook microsoft_teams one_drive excel microsoft_word microsoft_powerpoint onenote microsoft_todo microsoft_planner share_point microsoft_365 microsoft_bookings
+notion slack zoom todoist ticktick trello asana clickup dropbox box airtable calendly cal evernote_mcp
+
+# Weather, air and outdoors
+accu_weather openweather_api ambient_weather ambee iqair_airvisual stormglass_io alltrails_mcp solcast
+
+# Travel, places and transport
+tripadvisor trivago_mcp viator_mcp ixigo_mcp aviationstack ignav_flights foursquare yelp here tomtom mapbox geoapify opencage radar sncf route4me lodgify
+
+# Food, home and shopping
+taskrabbit_mcp zillow_mcp bestbuy sensibo trackingmore aftership shippo shipstation giphy
+
+# Health, habits and learning
+hevy habitica beeminder exist rize wakatime wanikani open_fda canvas google_classroom kahoot_mcp padlet_mcp dictionary_api wolfram_alpha_api
+
+# Music, video, books, games and events
+youtube twitch vidiq_mcp youtube_transcript listennotes audd discogs rawg_video_games_database roblox api_sports hackernews reddit readwise_reader raindrop ticketmaster seat_geek eventbrite fever_mcp humanitix
+
+# News, search and research
+perplexityai tavily exa serpapi brave_search news_api world_news_api semanticscholar openalex consensus zotero archive_org nasa mospi_mcp fred kaggle stack_exchange product_hunt
+
+# Money: personal and markets
+ynab splitwise pocketsmith moneybird plaid wise coinbase coingecko coinmarketcap alpha_vantage finnhub polygon_io twelve_data tiingo nse_mcp alpaca defillama open_exchange_rates
+
+# Payments, invoices and accounting
+stripe square razorpay cashfree_payments_mcp paystack flutterwave mollie gocardless airwallex mercury_mcp brex ramp_mcp lemon_squeezy polar gumroad recurly klarna quickbooks freshbooks freeagent zoho_books zoho_invoice zoho_billing zoho_expense lexoffice odoo erpnext taxjar
+
+# Chat, calls and messages
+whatsapp telegram discord discordbot slackbot webex dialpad zoho_cliq zulip twilio plivo telnyx msg91 clicksend quo aircall wati gorgias crisp intercom front missive pushover pushbullet ntfy retellai vapi
+
+# Meetings, notes and scheduling
+fireflies fathom granola_mcp otter_ai_mcp read_ai_mcp tldv grain recallai circleback_mcp voicenotes_mcp wispr_flow_mcp mem hackmd acuity_scheduling savvycal tidycal supersaas motion morgen_mcp zoho_calendar zoho_meeting zoho_bookings
+
+# Projects, tasks and team knowledge
+linear jira confluence atlassian_mcp monday basecamp wrike smartsheet shortcut teamwork process_street coda slite outline miro mural excalidraw_mcp lucid_mcp mermaid_chart_mcp productboard canny dovetail fibery quire_mcp zoho_projects zoho_sheet zoho_creator zoho_work_drive gitbook_mcp baserow nocodb seatable knack softr
+
+# Time tracking
+toggl clockify harvest timely everhour
+
+# CRM and sales
+hubspot salesforce pipedrive zoho zoho_bigin attio close copper capsule_crm folk freshsales dynamics365 highlevel_location active_campaign apollo hunter lusha clay instantly lemlist reply_io smartlead gong peopledatalabs crunchbase linkedin sprout_social pandadoc
+
+# Marketing, email and social
+mailchimp klaviyo brevo sendgrid mailerlite kit beehiiv customerio omnisend getresponse iterable braze zoho_campaigns resend mailersend postmark loops_so instagram facebook metaads tiktok tiktok_ads pinterest pinterest_ads reddit_ads googleads ayrshare typefully metricool_mcp postiz_mcp semrush ahrefs moz dataforseo google_analytics google_search_console google_business_profile google_adsense
+
+# Shops and websites
+bigcommerce wix webflow squarespace framer printful printify loyverse godaddy_mcp hostinger contentful sanity storyblok lovable bubble whop
+
+# Support desks
+zendesk freshdesk freshservice zoho_desk zoho_salesiq pylon_mcp
+
+# People and hiring
+bamboohr rippling hibob remote zoho_people zoho_recruit greenhouse lever ashby workable recruitee connecteam 7shifts ziprecruiter_mcp dice_mcp job_search
+
+# Forms, surveys and signatures
+typeform jotform tally survey_monkey fillout_forms formbricks zoho_forms strawpoll_mcp dropbox_sign boldsign signwell zoho_sign
+
+# Documents and files
+i_love_pdf pdf_co cloudconvert convertapi docparser mathpix googlebigquery files_com cloudinary imgbb bitly dub tinyurl
+
+# Design, pictures, audio and video
+canva figma gamma photoroom remove_bg unsplash pexels shutterstock ideogram_mcp brandfetch zeplin lottiefiles_mcp heygen synthesia descript_mcp kapwing_mcp veed_mcp runway luma_labs higgsfield elevenlabs suno_mcp wistia deepl_mcp slidesgpt_mcp
+
+# AI
+openai gemini mistral_ai deepseek grok openrouter cohere hugging_face replicate fal_ai manus notebook_lm mem0 supermemory assemblyai deepgram pinecone
+
+# Building software
+github gitlab bitbucket sentry vercel netlify_mcp cloudflare digital_ocean railway supabase neon firebase prisma databricks clickhouse elasticsearch postman npm docker_hub circleci buildkite azure_devops cursor devin_mcp context7_mcp deepwiki_mcp microsoft_learn_mcp browserbase_tool firecrawl apify browser_use daytona launch_darkly algolia make ngrok
+datadog new_relic grafana pagerduty incident_io better_stack uptimerobot rollbar
+
+# Data and reporting
+posthog mixpanel amplitude segment fullstory microsoft_clarity microsoft_power_bi microsoft_fabric tableau metabase hex zoho_analytics klipfolio plausible_analytics supadata
+
+# Security
+_1password virustotal cloudflare_api_key tailscale workos malwarebytes_mcp
+
+# Property, services and places of work
+housecall_pro servicem8 companycam fleetio mindbody
+givebutter zoho_inventory zoho_mail agent_mail

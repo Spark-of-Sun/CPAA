@@ -98,10 +98,10 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop, chat_id: st
 
     @tool
     def connect_app(app: str) -> str:
-        """Connect another app the user names. Returns a sign-in link to give them. Not for listing apps.
+        """Connect another app, or find one for a need. A name returns a sign-in link to give the user; a need returns the apps that fit.
 
         Args:
-            app: Name of the app, e.g. Spotify.
+            app: Name of the app, e.g. Spotify, or one word for the need, e.g. weather.
         """
         from src.routers.tools import connect_callback_url
         from src.services import app_catalog
@@ -110,13 +110,16 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop, chat_id: st
         catalog = call(composio_service.catalog())
         if not catalog:
             return "The list of apps can't be loaded right now. Ask the user to try again in a few minutes."
-        found = app_catalog.search(catalog, app)[:5]
+        exact = [a for a in catalog if app_catalog.same_name(a, app)]
+        found = exact[:1] or app_catalog.search(catalog, app_catalog.by_need(app))
+        found = sorted(found, key=lambda a: a["access"] != "open")[:5]  # keeps the best match first
         if not found:
             call(integration_requests.create(user_id, app, source=source))
             return f"{app} can't be connected yet. The request was passed on to the CPAA team; tell the user."
-        plain = app_catalog.plain
-        if plain(found[0]["name"]) != plain(app) and plain(found[0]["slug"]) != plain(app) and len(found) > 1:
-            return "Nothing was connected. These are only apps with a similar name, not the user's. Ask which one they mean: " + ", ".join(a["name"] for a in found)
+        if not exact:
+            takes = {"sign_in": "sign in", "key": "needs an API key from their account there", "none": "nothing to set up"}
+            return ("Nothing was connected or requested yet. No app has exactly this name; these are the closest or fit the need. Ask which one they want: "
+                    + "; ".join(f"{a['name']} ({takes[a['how']] if a['access'] == 'open' else 'on request only'})" for a in found))
         chosen = found[0]
         if chosen["slug"] in call(composio_service.connected_apps(user_id, only_active=True)):
             return f"{chosen['name']} is already connected."
@@ -128,6 +131,8 @@ def make_memory_tools(user_id: str, loop: asyncio.AbstractEventLoop, chat_id: st
             return f"{chosen['name']} is connected and ready."
         if res.get("error"):
             return res["error"]
+        if chosen["how"] == "key":
+            return f"Give the user this link to connect {chosen['name']}. It asks for an API key, which they get from their {chosen['name']} account: {res['redirect_url']}"
         return f"Give the user this link to sign in to {chosen['name']}, and say they can use it right after: {res['redirect_url']}"
 
     return [search_chat_history, search_knowledge, save_knowledge, memory, connect_app]
@@ -138,7 +143,7 @@ _LOCAL_CUES = {
     ("add_task", "list_tasks", "update_task"): r"\b(tasks?|to-?dos?|remind\w*|due|deadlines?|pending|action items?|finish\w*|complet\w*|done with|(mark|is|are) .{0,40}done|have to do|need to do|on my (list|plate))\b",
     ("search_chat_history",): r"\b(earlier|previous\w*|last (week|month|time)|before|we (talked|discussed|spoke)|(did|had) i (ask|tell|say)|you (said|told)|i (told|asked) you|chat history)\b",
     ("save_knowledge",): r"\b(save|note|keep|store|write down|knowledge)\b",
-    ("connect_app",): r"\b(connect|integrate|link)\b",
+    ("connect_app",): r"\b(connect|integrat\w*|link|apps?|catalog(ue)?)\b",
     ("check_availability",): r"\b(free|available|availability|busy|slot|when can)\b",
 }
 
