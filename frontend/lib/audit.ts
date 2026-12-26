@@ -14,7 +14,7 @@ const LABELS: Record<string, string> = {
   "memory.delete_all": "Deleted all memories",
   "knowledge.add": "Added a knowledge note",
   "knowledge.delete": "Deleted a knowledge note",
-  "history.delete": "Deleted chat history",
+  "history.delete": "Deleted WhatsApp chat history",
   "chat.delete": "Deleted a web chat",
   "alert.urgent": "Urgent alert",
 }

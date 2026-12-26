@@ -20,7 +20,7 @@ export const NAV = [
     { title: "Overview", url: "/dashboard", icon: Home },
     { title: "Chats", url: "/dashboard/chats", icon: MessageCircleMore },
     { title: "Tasks", url: "/dashboard/tasks", icon: ListTodo },
-    { title: "Chat history", url: "/dashboard/history", icon: MessagesSquare },
+    { title: "WhatsApp chat history", url: "/dashboard/history", icon: MessagesSquare },
   ] },
   { label: "What Kai knows", items: [
     { title: "Memory", url: "/dashboard/memory", icon: Brain },
