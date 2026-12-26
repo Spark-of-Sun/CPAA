@@ -46,7 +46,7 @@ export default function HistoryPage() {
       if (!res.ok) throw new Error()
       setMessages([])
       setMore(false)
-      toast.success("Chat history deleted")
+      toast.success("WhatsApp chat history deleted")
     } catch {
       toast.error("Your history couldn\u2019t be deleted. Please try again.")
     }
@@ -55,12 +55,12 @@ export default function HistoryPage() {
   return (
     <div className="max-w-3xl space-y-8">
       <PageHeader
-        title="Chat history"
+        title="WhatsApp chat history"
         description="Your WhatsApp conversations with Kai, stored encrypted and removed after a year."
         actions={messages.length > 0 && (
           <ConfirmDialog
             trigger={<Button variant="outline" size="sm">Delete history</Button>}
-            title="Delete your whole chat history?"
+            title="Delete your whole WhatsApp chat history?"
             description="Kai also forgets the current conversation. Memories and tasks are kept. This can’t be undone."
             confirmLabel="Delete history" onConfirm={clear} />
         )}
