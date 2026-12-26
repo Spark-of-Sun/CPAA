@@ -370,6 +370,7 @@ class ActionGuard:
         self._zone_asked: set = set()
         self.timing: Dict[str, float] = {}
         self.cache_apart = False
+        self.loadable: Dict[str, Any] = {}  # every tool the user has, by name, loaded into the model or not
         self.names: Dict[str, str] = {}  # id -> name, from what was looked up in this turn
         self.held: List[Dict] = []     # {"tool", "mcp_name", "args"}
         self.actions: List[Dict] = []  # {"tool", "outcome"} for the audit log
@@ -403,11 +404,36 @@ class ActionGuard:
         print(f"{u['inputTokens']:,} tokens in, {u.get('outputTokens', 0):,} out" + (f", {cached:,} from cache" if cached else "")
               + (f", {u['cacheWriteInputTokens']:,} saved to cache" if u.get("cacheWriteInputTokens") else ""))
 
+    def _load(self, event: BeforeToolCallEvent, name: str) -> str:
+        """The model only knows most tools by name and may call one without loading it first. Load it here. Returns
+        what to tell the model if the call can't run yet: it has not seen the tool's fields, so it may have guessed."""
+        tool = self.loadable.get(name)
+        if not tool:
+            return f"There is no tool called {name}. Use find_tools to search for one that can do this. Nothing was done."
+        registry = event.agent.tool_registry
+        if name not in registry.registry:
+            registry.register_tool(tool)
+            print(f"{name} was called without being loaded; loaded it now")
+        event.selected_tool = tool
+        args = event.tool_use.get("input") or {}
+        schema = tool.tool_spec["inputSchema"]
+        schema = schema.get("json", schema)
+        fields = schema.get("properties") or {}
+        fits = isinstance(args, dict) and set(args) <= set(fields) | getattr(tool, "params", set()) and set(schema.get("required") or []) <= set(args)
+        if fits and is_read_only(name, args):
+            return ""
+        return f"{name} is loaded now, but this call was made before you could see its fields. Nothing was done. Call it again with the right ones."
+
     def _before(self, event: BeforeToolCallEvent):
         if self.stop.pressed.is_set():
             event.cancel_tool = "STOPPED: the user pressed Stop. Don't call any more tools."
             return
         name = event.tool_use.get("name", "")
+        if event.selected_tool is None:
+            not_yet = self._load(event, name)
+            if not_yet:
+                event.cancel_tool = not_yet
+                return
         self.used.append(name)
         args = event.tool_use.get("input") or {}
         if not isinstance(args, dict):
