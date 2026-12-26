@@ -22,7 +22,7 @@ export const GUIDES: Guide[] = [
       { title: "Ask for access", text: "During the pilot, WhatsApp only delivers codes to numbers on our test list. Send us yours first.", link: { href: "/request-access", label: "Request access" } },
       { title: "Open the WhatsApp page", text: "Sign in, then choose WhatsApp in the dashboard menu.", link: { href: "/dashboard/whatsapp", label: "Open WhatsApp settings" } },
       { title: "Enter your number", text: "Pick your country and type your number without the leading zero. For India (+91), enter 9876543210." },
-      { title: "Type in the code", text: "Choose Send code. Kai sends 6 digits to your WhatsApp. The code lasts 10 minutes.", note: "Never share this code with anyone." },
+      { title: "Type in the code", text: "First time? Send “hi” to the Kai number you received from the developers, from your own WhatsApp. Kai won’t reply yet. Then choose Send code. Kai sends 6 digits to your WhatsApp. The code lasts 10 minutes.", note: "Never share this code with anyone." },
       { title: "Say hello", text: "Once the number is linked, send Kai a message to start." },
       { title: "If no code arrives", text: "Check that your phone is online and that the chat isn’t archived or muted. Wait 30 seconds, then choose Send again. You can also get a code on the same page and send it to Kai from WhatsApp instead." },
     ],
@@ -72,7 +72,7 @@ export const GUIDES: Guide[] = [
     steps: [
       { title: "Disconnect an integration", text: "On the Integrations page, choose Disconnect on its card.", link: { href: "/dashboard/integrations", label: "Open Integrations" } },
       { title: "Delete memories", text: "On the Memory page, choose Delete all.", link: { href: "/dashboard/memory", label: "Open Memory" } },
-      { title: "Delete your chat history", text: "On the Chat history page, choose Delete history.", link: { href: "/dashboard/history", label: "Open Chat history" } },
+      { title: "Delete your WhatsApp chat history", text: "On the WhatsApp chat history page, choose Delete history.", link: { href: "/dashboard/history", label: "Open WhatsApp chat history" } },
       { title: "Unlink your number", text: "On the WhatsApp page, choose Unlink, or send “unlink” to Kai.", link: { href: "/dashboard/whatsapp", label: "Open WhatsApp settings" } },
       { title: "Delete your account", text: "Email contact@ganpatikrsah.site from the address you signed up with." },
     ],

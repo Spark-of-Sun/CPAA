@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: "Docs" }
 const TOC = [["quickstart", "Quickstart"], ["commands", "WhatsApp commands"], ["architecture", "Architecture"], ["composio", "Integrations"], ["webhooks", "Alerts"], ["memory-engine", "Memory"], ["security", "Security"], ["rate-limits", "Rate limits"]]
 const STEPS = [
   ["Sign in", "Use the Sign in button on any page. Accounts are handled by Auth0."],
-  ["Link WhatsApp", "Enter your number in the dashboard, then type the 6-digit code you receive. During the pilot your number must be on our list first."],
+  ["Link WhatsApp", "The first time, send “hi” on WhatsApp to the Kai number you received from the developers. Then enter your number in the dashboard, choose Send code and type the 6-digit code you receive. During the pilot your number must be on our list first."],
   ["Connect an integration", "Open Integrations and connect Gmail or Google Calendar. You sign in on the app’s own page."],
   ["Send Kai a message", "Try “What are my meetings today?” or “Summarize urgent emails”."],
 ]

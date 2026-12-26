@@ -371,6 +371,7 @@ export default function WhatsAppPage() {
             <p className="text-muted-foreground text-sm">
               We sent 6 digits to <span className="text-foreground font-medium">+{fullPhone}</span> on WhatsApp. The code lasts 10 minutes.
             </p>
+            <p className="text-muted-foreground text-sm">No code? Send “hi” to Kai on WhatsApp from this number, then choose Send again.</p>
           </div>
           <InputOTP id="otp" maxLength={6} value={otp} onChange={setOtp} onComplete={verifyOTP}>
             <InputOTPGroup className="gap-2">
@@ -399,6 +400,15 @@ export default function WhatsAppPage() {
 
       <Notice title="Ask for access first" action={<Button asChild variant="outline" size="sm"><Link href="/request-access">Request access</Link></Button>}>
         During the pilot, WhatsApp only delivers codes to numbers we have added to our test list.
+      </Notice>
+
+      <Notice title="First time? Send “hi” to Kai first" action={status?.assistant_number && (
+        <Button asChild variant="outline" size="sm">
+          <a href={`${whatsappUrl(status.assistant_number)}?text=hi`} target="_blank" rel="noreferrer">Send hi <ExternalLink /></a>
+        </Button>
+      )}>
+        On WhatsApp, send “hi” to the Kai number you received from the developers{status?.assistant_number && <> (<span className="tabular-nums">+{status.assistant_number}</span>)</>}.
+        Kai won’t reply yet. Then come back here and choose Send code. WhatsApp blocks the code if you haven’t messaged Kai in the last 24 hours.
       </Notice>
 
       <Panel className="space-y-5 sm:p-7">

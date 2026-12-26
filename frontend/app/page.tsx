@@ -24,7 +24,7 @@ const CONTROL = [
 
 const STEPS = [
   { title: "Request access", text: "We’re in a pilot, so your WhatsApp number has to be added to our list first." },
-  { title: "Sign in and link your number", text: "Enter the 6-digit code you receive on WhatsApp." },
+  { title: "Sign in and link your number", text: "Send “hi” to Kai’s number first, then enter the 6-digit code you receive on WhatsApp." },
   { title: "Connect your integrations", text: "Pick any of the hundreds available. You can disconnect them at any time." },
   { title: "Message Kai", text: "Write the way you’d write to a colleague. There is no app to install." },
 ]
