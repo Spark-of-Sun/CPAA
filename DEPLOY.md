@@ -239,8 +239,12 @@ There is one alert address per Composio project. Registering a new one replaces 
 cd ~/CPAA && ./update.sh
 ```
 
-It pulls the latest commit, rebuilds, updates the database, restarts and ends with `OK`. Your `.env` and domain
-settings are kept. If the build or the database update fails, the old version keeps running.
+The site stays up. It pulls the latest commit, builds, updates the database, starts the new version next to the old
+one, moves visitors over once it answers, and lets the old one finish its replies. It ends with `OK`. Your `.env` and
+domain settings are kept. If a step fails, the old version keeps running.
+
+Two copies need about 600 MB of free memory for a moment. With less, that part restarts the usual way and is away for a
+short time; the script says so. Database changes must work with the old version too, because both run for a moment.
 
 **To go back:** `git checkout <previous commit>`, rebuild, and start. New tables can stay; older code ignores them.
 
@@ -256,9 +260,8 @@ docker stats --no-stream; free -h; df -h /
 
 | Changed | Do |
 |---|---|
-| `.env` | `docker compose up -d --force-recreate backend` (a plain restart doesn't reload it) |
-| Backend code | `docker compose build backend && docker compose up -d` |
-| Frontend code or a `NEXT_PUBLIC_…` value | `docker compose build frontend && docker compose up -d` |
+| `.env` | `./update.sh` (a plain restart doesn't reload it) |
+| Code, `docker/nginx.conf` or a `NEXT_PUBLIC_…` value | `./update.sh` |
 
 **Monitoring:** set `GRAFANA_PASSWORD`, then `docker compose --profile monitoring up -d`. Reply times, tokens,
 tool calls, alerts and uptime are in Grafana.

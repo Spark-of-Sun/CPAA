@@ -40,6 +40,10 @@ TOOLKIT_KEYWORDS = {
 }
 EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+\.[\w.]+")
 
+# "email Tara about lunch": email as the action, not "the email from Tara" or "email address"
+_EMAIL_SOMEONE = re.compile(r"(?<!my )(?<!the )(?<!an )(?<!new )(?<!last )(?<!latest )(?<!unread )(?<!this )(?<!that )(?<!any )(?<!by )(?<!via )(?<!recent )(?<!from )"
+                            r"\be?-?mail\s+(?!(?:about|from|of|for|in|on|is|was|id|ids|address|addresses|and|or|with|by|that|which|i|me|please|today|yesterday|tomorrow)\b)[a-z]")
+
 # app -> [(action words, tools[, WEAK])]. WEAK rules only apply when no other rule of that app matched.
 WEAK = "weak"
 ACTION_RULES = {
@@ -54,7 +58,7 @@ ACTION_RULES = {
         (["attendee", "guest", "invitee", "participant"], ["GOOGLECALENDAR_FIND_EVENT", "GOOGLECALENDAR_PATCH_EVENT"]),
     ],
     "GMAIL": [
-        (["send", "write", "compose", "mail to", "email to", "details to", "tell"], ["GMAIL_SEND_EMAIL"]),
+        (["send", "write", "compose", "mail to ", "email to ", "details to ", "tell"], ["GMAIL_SEND_EMAIL"]),
         (["draft"], ["GMAIL_CREATE_EMAIL_DRAFT", "GMAIL_LIST_DRAFTS", "GMAIL_SEND_DRAFT"]),
         (["reply", "respond"], ["GMAIL_FETCH_EMAILS", "GMAIL_REPLY_TO_THREAD"]),
         (["forward"], ["GMAIL_FETCH_EMAILS", "GMAIL_FORWARD_MESSAGE"]),
@@ -279,6 +283,11 @@ def choose(index: ToolIndex, message: str) -> List[str]:
                 hits = [r for r in rules if _mentions(r[0], text)]
                 if app == "GMAIL" and EMAIL_ADDRESS.search(text) and not any(r[0][0] in ("reply", "forward", "delete", "draft") for r in hits):
                     hits = [ACTION_RULES["GMAIL"][0]]  # an address to write to: "email the plan to bob@x.com"
+                elif app == "GMAIL" and not EMAIL_ADDRESS.search(text):
+                    if _EMAIL_SOMEONE.search(text) and not any(len(r) < 3 for r in hits):
+                        hits = [rules[0]] + hits
+                    if any(r[0][0] in ("send", "draft", "forward") for r in hits):  # someone named, so their address is needed
+                        hits = [(r[0], r[1][:1] + ["GMAIL_SEARCH_PEOPLE"] + r[1][1:]) if len(r) < 3 else r for r in hits]
                 if app == "GOOGLECALENDAR" and is_booking(text) and all(len(r) > 2 for r in hits):
                     hits = [rules[0]] + hits  # "Meeting with Tara, Monday 3 PM": no action word, but it's a booking
                 if app == "GOOGLECALENDAR":
