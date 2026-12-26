@@ -25,6 +25,7 @@ from src.services.agent_manager import agent_manager
 from src.services.trigger_service import trigger_service
 from src.services.composio_service import composio_service
 from src.services.task_service import task_scheduler
+from src.services import web_chats
 
 
 @asynccontextmanager
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI):
     yield
     # Shutdown
     warm_up.cancel()
+    await web_chats.finish()  # WhatsApp replies are already done here: the server waits for them itself
     task_scheduler.stop()
     await trigger_service.stop()
     await agent_manager.close()

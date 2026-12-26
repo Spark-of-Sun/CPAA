@@ -139,6 +139,13 @@ async def send(user_id: str, text: str, chat_id: Optional[str] = None) -> Dict:
     return {**chat, "message": saved}
 
 
+async def finish(seconds: float = 90):
+    """The server is stopping: let the replies being written be finished and saved."""
+    if _running:
+        print(f"Finishing {len(_stops)} web chat replies before stopping")
+        await asyncio.wait(set(_running), timeout=seconds)
+
+
 async def stop(user_id: str, chat_id: str) -> Dict:
     """Stop the reply being written. Returns the chat as it is afterwards."""
     async with read_session() as s:

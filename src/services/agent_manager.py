@@ -576,6 +576,7 @@ class AgentManager:
             # (~2 min of silent waiting). Fail fast so the user gets a reply.
             retry = lambda: ModelRetryStrategy(max_attempts=2, initial_delay=2, max_delay=4)
             local = {t.tool_name: t for t in local_tools}
+            guard.loadable = {**index.tools, **local}
             groups = specialists.groups_for(index, message)
             greeting = bool(_GREETING.match(message.strip()))
             mine = pick_local(message, local, last_used(user_id), True, True) if greeting else local_tools
