@@ -1,6 +1,7 @@
 __pycache__
 volumes
 .env
+.env.production.example
 .env.*
 .vscode
 .venv
@@ -16,3 +17,17 @@ temp.py
 .env.production.example
 *.pem
 *.key
+logs/
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfvars
+
+
+MERGED_CPAA_Report_VTU_Format_FINAL_DRAFT_PRINT_v3.docx
+
+# Evaluation results
+evals/results/
+docs/superpowers/
+CPAA_fields_and_10_work_areas.pdf

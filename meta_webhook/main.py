@@ -23,5 +23,5 @@ async def verify(request: Request):
 @app.post("/webhook")
 async def webhook(request: Request):
     data = await request.json()
-    print("📩 Webhook event received:", data)
+    print("Webhook event received:", data)
     return {"status": "received"}

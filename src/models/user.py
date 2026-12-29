@@ -1,7 +1,9 @@
 """User and session models"""
+import time
 from datetime import datetime
 from typing import Optional, Dict, List
 from pydantic import BaseModel, Field
+from src.clock import utcnow
 
 
 class UserProfile(BaseModel):
@@ -9,8 +11,8 @@ class UserProfile(BaseModel):
     user_id: str  # WhatsApp phone number or unique ID
     phone_number: str
     name: Optional[str] = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
     preferences: Dict = Field(default_factory=dict)
     connected_tools: List[str] = Field(default_factory=list)
 
@@ -22,7 +24,7 @@ class ToolConnection(BaseModel):
     connected_account_id: str
     auth_config_id: str
     status: str = "active"  # active, expired, pending
-    connected_at: datetime = Field(default_factory=datetime.utcnow)
+    connected_at: datetime = Field(default_factory=utcnow)
     scopes: List[str] = Field(default_factory=list)
 
 
@@ -30,8 +32,8 @@ class AgentSession(BaseModel):
     """Agent conversation session"""
     session_id: str
     user_id: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    last_activity: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
+    last_activity: datetime = Field(default_factory=utcnow)
     message_count: int = 0
 
 
@@ -42,6 +44,7 @@ class WhatsAppMessage(BaseModel):
     timestamp: str
     text: Optional[str] = None
     message_type: str = "text"
+    received_at: float = Field(default_factory=time.time)
 
 
 class ConnectToolRequest(BaseModel):
